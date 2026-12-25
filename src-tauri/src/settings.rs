@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use notchboard_core::settings::Settings;
+use notchboard_core::store::{Store, StoreError};
 use notchboard_core::now_ms;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -22,11 +23,29 @@ pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// Name of the protected settings inside the history.
+const GUARDED: &str = "guarded";
+
+/// The history's own copy of the lock and privacy settings wins over the file, which anyone at the Mac can edit.
+pub fn load_guarded(s: &mut Settings, store: &Store, pro: bool) -> Result<(), StoreError> {
+    match store.pref(GUARDED)? {
+        Some(json) => {
+            s.apply_guarded(&json);
+            s.clamp(pro);
+        }
+        None => store.set_pref(GUARDED, &s.guarded())?,
+    }
+    Ok(())
+}
+
 /// Replace the settings, save them, apply side effects and tell every window.
 pub fn update(app: &AppHandle, mut next: Settings) -> Result<Settings, String> {
     let state = app.state::<AppState>();
     next.clamp(state.is_pro());
     let prev = state.settings();
+    if prev.guarded() != next.guarded() {
+        state.store().set_pref(GUARDED, &next.guarded()).map_err(|e| e.to_string())?;
+    }
     *state.settings.write().unwrap() = next.clone();
     save(&state.settings_path, &next).map_err(|e| e.to_string())?;
 
@@ -94,5 +113,29 @@ pub fn apply(app: &AppHandle) {
         } else if !s.general.launch_at_login && enabled {
             let _ = auto.disable();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_the_file_does_not_switch_the_lock_off() {
+        let dir = std::env::temp_dir().join(format!("nb-guard-{}", now_ms()));
+        let store = Store::open(&dir, &[7; 32]).unwrap();
+        let file = dir.join("settings.json");
+        let mut s = Settings::default();
+        s.privacy.lock = "all".into();
+        load_guarded(&mut s, &store, true).unwrap();
+        save(&file, &s).unwrap();
+
+        let edited = fs::read_to_string(&file).unwrap().replace("\"lock\": \"all\"", "\"lock\": \"off\"");
+        fs::write(&file, edited).unwrap();
+        let mut s = load(&file, true);
+        assert_eq!(s.privacy.lock, "off");
+        load_guarded(&mut s, &store, true).unwrap();
+        assert_eq!(s.privacy.lock, "all");
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -22,7 +22,7 @@ pub use feedback::feedback;
 pub use files::{added_at, is_screenshot, screenshot_dir};
 pub use geometry::{compute_geometry, drag_state, mouse_location};
 pub use input::{can_post_events, post_cmd_v, request_post_events, wait_for_modifiers};
-pub use lock::{authenticate, screen_locked};
+pub use lock::{authenticate, has_password, idle_seconds, screen_locked};
 pub use ocr::recognize_text;
 pub use secrets::{secret_delete, secret_get, secret_set};
 pub use thumbs::file_thumbnail;

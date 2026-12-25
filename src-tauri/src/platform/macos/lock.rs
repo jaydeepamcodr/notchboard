@@ -4,13 +4,28 @@ use block2::RcBlock;
 use objc2::rc::autoreleasepool;
 use objc2::runtime::Bool;
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
-use objc2_core_graphics::CGSessionCopyCurrentDictionary;
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType, CGSessionCopyCurrentDictionary};
 use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAPolicy};
 
 const NO_PASSWORD_SET: isize = -5;
+/// macOS or the app took the window away; nobody was refused.
+const INTERRUPTED: [isize; 2] = [-4, -9];
 
-/// Touch ID, Apple Watch or the Mac password. Waits for the answer, so never call it on the main thread.
+/// False on a Mac that anyone can open.
+pub fn has_password() -> bool {
+    autoreleasepool(|_| {
+        let context = unsafe { LAContext::new() };
+        !unsafe { context.canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthentication) }.is_err_and(|e| e.code() == NO_PASSWORD_SET)
+    })
+}
+
+/// Seconds since the last key press, click or mouse move.
+pub fn idle_seconds() -> f64 {
+    CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::CombinedSessionState, CGEventType(u32::MAX))
+}
+
+/// Touch ID, Apple Watch or the Mac password. Fails with "refused" (or closed) or "interrupted". Waits for the answer, so never call it on the main thread.
 pub fn authenticate(reason: &str) -> Result<(), String> {
     autoreleasepool(|_| {
         let context = unsafe { LAContext::new() };
@@ -20,11 +35,16 @@ pub fn authenticate(reason: &str) -> Result<(), String> {
             return if e.code() == NO_PASSWORD_SET { Ok(()) } else { Err(e.localizedDescription().to_string()) };
         }
         let (tx, rx) = mpsc::channel();
-        let reply = RcBlock::new(move |ok: Bool, _: *mut NSError| {
-            let _ = tx.send(ok.as_bool());
+        let reply = RcBlock::new(move |ok: Bool, e: *mut NSError| {
+            let code = unsafe { e.as_ref() }.map_or(0, |e| e.code());
+            let _ = tx.send(match ok.as_bool() {
+                true => Ok(()),
+                false if INTERRUPTED.contains(&code) => Err("interrupted".to_string()),
+                false => Err("refused".to_string()),
+            });
         });
         unsafe { context.evaluatePolicy_localizedReason_reply(policy, &NSString::from_str(reason), &reply) };
-        if rx.recv().unwrap_or(false) { Ok(()) } else { Err("cancelled".into()) }
+        rx.recv().unwrap_or(Err("interrupted".into()))
     })
 }
 
@@ -42,5 +62,7 @@ mod tests {
     #[test]
     fn screen_state_can_be_read() {
         super::screen_locked();
+        super::has_password();
+        assert!(super::idle_seconds() >= 0.0);
     }
 }

@@ -8,6 +8,7 @@ export type MenuAction =
   | "paste"
   | "pastePlain"
   | "pin"
+  | "private"
   | "preview"
   | "open"
   | "reveal"
@@ -50,7 +51,9 @@ interface Props {
   onClose: () => void;
 }
 
-export const canOpen = (i: Item) => !i.sensitive && (i.kind === "link" || i.kind === "image" || (i.kind === "file" && i.files.some((f) => f.exists)));
+/** Hidden by the user, so it can be used like any card once unlocked. Private copies we found ourselves expire. */
+export const isKeptPrivate = (i: Item) => i.sensitive && !i.expiresAt;
+export const canOpen = (i: Item) => (!i.sensitive || isKeptPrivate(i)) && (i.kind === "link" || i.kind === "image" || (i.kind === "file" && i.files.some((f) => f.exists)));
 export const canEdit = (i: Item) => !i.sensitive && ["text", "link", "code", "color"].includes(i.kind);
 export const isImageFile = (i: Item) => i.kind === "file" && i.files.length === 1 && /\.(png|jpe?g|heic|tiff?|gif|webp)$/i.test(i.files[0].name);
 
@@ -83,7 +86,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
   const files = item.kind === "file" || item.kind === "image";
   const text = !files && item.kind !== "color";
   const reply = item.kind === "reply";
-  const formats = item.kind === "color" ? colorFormats(item.meta.hex ?? item.preview) : null;
+  const formats = item.kind === "color" && !item.sensitive ? colorFormats(item.meta.hex ?? item.preview) : null;
 
   const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean; keep?: boolean } = {}) => (
     <button
@@ -137,6 +140,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {!files && !reply && !item.sensitive && entry("Combine with Other Cards", "pick", { hint: "⇧ click" })}
       {sep("s1")}
       {pinsEnabled && !reply && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
+      {!reply && (!item.sensitive || isKeptPrivate(item)) && entry(item.sensitive ? "Stop Hiding" : "Make Private", "private")}
       {collections && !reply &&
         submenu("collection", "Add to Collection", pro, false, (
           <>

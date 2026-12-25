@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import * as api from "../../lib/api";
+import { onLock, subscribeAll } from "../../lib/events";
 import { ago, whenLabel } from "../../lib/format";
 import { useAutoGrow } from "../../lib/hooks";
 import type { Item } from "../../lib/types";
 import { Logo } from "../../components/brand";
-import { Bell, Close, Copy, Pencil, Pin, PinLine, TaskCheck, Trash } from "../../components/icons";
+import { Bell, Close, Copy, LockLine, Pencil, Pin, PinLine, TaskCheck, Trash } from "../../components/icons";
 
 interface Draft {
   id?: string;
   /** Text as last saved, to notice unsaved edits. */
   saved?: string;
+  /** A private note. */
+  secret?: boolean;
   task: boolean;
   text: string;
   tags: string[];
@@ -44,7 +47,11 @@ interface Props {
 }
 
 export default function NotesView({ items, shortcuts, pinsEnabled, reminders, animated, searching, focusKey, editId, onEditStarted, onBusy, onError, say }: Props) {
-  const [draft, setDraftState] = useState<Draft>(kept);
+  const [draft, setDraftState] = useState<Draft>(() => {
+    // A private note is only open while it is unlocked; writing that isn't saved stays.
+    if (kept.secret && kept.text === kept.saved) kept = EMPTY;
+    return kept;
+  });
   const [tagText, setTagText] = useState("");
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -66,12 +73,22 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
     };
   }, [lookForTime, draft.text]);
 
-  useAutoGrow(pad, `${sheet}${draft.text}`);
-
   const setDraft = useCallback((d: Draft) => {
     kept = d;
     setDraftState(d);
   }, []);
+
+  useEffect(
+    () =>
+      subscribeAll([
+        onLock((l) => {
+          if (l.private && kept.secret && kept.text === kept.saved) setDraft(EMPTY);
+        }),
+      ]),
+    [setDraft],
+  );
+
+  useAutoGrow(pad, `${sheet}${draft.text}`);
 
   useEffect(() => {
     if (searching) return;
@@ -93,7 +110,9 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
       if (kept.text.trim() && kept.text !== kept.saved) return say("Save or clear the note you're writing first.");
       try {
         const text = await api.getItemText(item.id);
-        setDraft({ id: item.id, saved: text, task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, remindAt: item.remindAt });
+        // A locked note is listed without its tags.
+        const tags = item.sensitive ? (await api.getItems({ filter: "notes", limit: 5000, offset: 0 })).find((i) => i.id === item.id)?.tags ?? [] : item.tags;
+        setDraft({ id: item.id, saved: text, secret: item.sensitive, task: item.kind === "task", text, tags, pinned: item.pinned, remindAt: item.remindAt });
         setPicking(false);
         setTagText("");
         setSheet((n) => n + 1);
@@ -194,12 +213,11 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
 
   async function remove(item: Item) {
     try {
-      const text = await api.getItemText(item.id);
       await api.deleteItem(item.id);
       if (draft.id === item.id) clear();
       say(item.kind === "task" ? "Task deleted." : "Note deleted.", {
         label: "Undo",
-        run: () => void api.saveNote({ task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, restore: true, done: item.done, remindAt: item.remindAt }).catch(onError),
+        run: () => void api.restoreItem(item.id).catch(onError),
       });
     } catch (e) {
       onError(e);
@@ -230,7 +248,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
     [items, show],
   );
   const suggestions = useMemo(() => {
-    const all = new Set(items.flatMap((i) => i.tags));
+    const all = new Set(items.flatMap((i) => (i.sensitive ? [] : i.tags)));
     return [...all].filter((t) => !draft.tags.includes(t)).slice(0, 2);
   }, [items, draft.tags]);
   const ready = draft.text.trim() !== "";
@@ -432,8 +450,17 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
                     <span className="mx-0.5 mt-0.5 h-3.5 w-3 shrink-0 rounded-[3px] bg-[#ffc54d] shadow-[var(--card-shadow)]" />
                   )}
                   <button className="min-w-0 flex-1 text-left" title="Click to edit" onClick={() => void edit(item)}>
-                    <span className={`line-clamp-2 text-[12px] leading-[17px] font-medium wrap-anywhere ${item.done ? "text-ink/60 line-through" : "text-ink"}`}>{title(item)}</span>
-                    {rest(item) && <span className={`text-[11px] leading-[15px] wrap-anywhere whitespace-pre-line text-ink/70 ${draft.id === item.id ? "line-clamp-1" : "line-clamp-4"}`}>{rest(item)}</span>}
+                    <span className={`line-clamp-2 text-[12px] leading-[17px] font-medium wrap-anywhere ${item.done ? "text-ink/60 line-through" : "text-ink"}`}>
+                      {item.sensitive ? (
+                        <span className="flex items-center gap-1.5">
+                          <LockLine className="size-3 shrink-0" />
+                          Private {item.kind}
+                        </span>
+                      ) : (
+                        title(item)
+                      )}
+                    </span>
+                    {!item.sensitive && rest(item) && <span className={`text-[11px] leading-[15px] wrap-anywhere whitespace-pre-line text-ink/70 ${draft.id === item.id ? "line-clamp-1" : "line-clamp-4"}`}>{rest(item)}</span>}
                     <span className="flex items-center gap-1.5 text-[10px] leading-[14px] text-ink/60">
                       {item.pinned && <Pin className="size-2.5" />}
                       {item.remindAt && !item.done ? (
@@ -444,7 +471,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
                       ) : (
                         ago(item.lastUsedAt)
                       )}
-                      {item.tags.map((t) => (
+                      {!item.sensitive && item.tags.map((t) => (
                         <span key={t} className="truncate">
                           #{t}
                         </span>

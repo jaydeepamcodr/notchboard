@@ -13,7 +13,7 @@ use notchboard_core::images;
 use notchboard_core::now_ms;
 use notchboard_core::remind;
 use notchboard_core::settings::{Settings, FREE_MAX_PINS, FREE_MAX_REMINDERS, FREE_MAX_REPLIES};
-use notchboard_core::store::{hash_content, Collection, Counts, Full, Item, ListQuery, Meta, NewItem, PinResult, Tally};
+use notchboard_core::store::{hash_content, Collection, Counts, FileInfo, Full, Item, ListQuery, Meta, NewItem, PinResult, Tally};
 use notchboard_core::transform;
 use notchboard_core::types::{ConfirmKind, Geometry, Kind};
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,7 @@ pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>, choices: On
     s.privacy.detect_sensitive = choices.sensitive;
     s.notch.open_on_hover = choices.hover;
     s.state.onboarding_done = true;
+    lock::check_change(&state, &s)?;
     crate::settings::update(&app, s)?;
     if let Some(w) = app.get_webview_window("onboarding") {
         let _ = w.close();
@@ -185,8 +186,17 @@ pub fn privacy_report(state: State<'_, AppState>) -> Res<PrivacyReport> {
 /// Everything in a card, unless it is locked.
 fn read_full(state: &AppState, id: &str) -> Res<Option<Full>> {
     let full = state.store().get_full(id).map_err(err)?;
-    lock::check(state, full.as_ref().is_some_and(|f| f.item.sensitive))?;
+    match &full {
+        Some(f) => lock::check_item(state, &f.item)?,
+        None => lock::check(state)?,
+    }
     Ok(full)
+}
+
+/// A locked card cannot be changed or deleted either.
+fn check_id(state: &AppState, id: &str) -> Res<()> {
+    let item = state.store().get(id).map_err(err)?;
+    item.map_or_else(|| lock::check(state), |i| lock::check_item(state, &i))
 }
 
 #[tauri::command]
@@ -199,11 +209,8 @@ pub fn get_items(state: State<'_, AppState>, query: ListQuery) -> Res<Vec<Item>>
         return Ok(vec![]);
     }
     let mut items = state.store().list(&q, now_ms()).map_err(err)?;
-    if lock::hides_private(&state) {
-        for i in items.iter_mut().filter(|i| i.sensitive) {
-            i.preview.clear();
-            i.snippet.clear();
-        }
+    for i in items.iter_mut().filter(|i| lock::hides(&state, i)) {
+        i.redact();
     }
     Ok(items)
 }
@@ -221,6 +228,7 @@ pub fn get_counts(state: State<'_, AppState>) -> Res<Counts> {
 pub struct FullView {
     text: Option<String>,
     image: Option<String>,
+    files: Vec<FileInfo>,
 }
 
 #[tauri::command]
@@ -228,6 +236,7 @@ pub fn get_item_full(state: State<'_, AppState>, id: String) -> Res<Option<FullV
     let full = read_full(&state, &id)?;
     Ok(full.map(|f| FullView {
         text: f.text.map(|t| t.chars().take(5000).collect()),
+        files: f.item.files,
         image: f.image_png.map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))),
     }))
 }
@@ -248,7 +257,7 @@ pub struct FileThumb {
 /// What Finder shows for the first file of a card.
 #[tauri::command(async)]
 pub fn file_thumb(state: State<'_, AppState>, id: String, large: bool) -> Res<Option<FileThumb>> {
-    lock::check(&state, false)?;
+    check_id(&state, &id)?;
     let file = state.store().get(&id).map_err(err)?.and_then(|i| i.files.into_iter().find(|f| f.exists));
     let thumb = file.and_then(|f| platform::file_thumbnail(&f.path, if large { 1200.0 } else { 640.0 }));
     Ok(thumb.map(|(png, icon)| FileThumb {
@@ -371,6 +380,7 @@ const UNDO_FOR: Duration = Duration::from_secs(20);
 
 #[tauri::command]
 pub fn delete_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    check_id(&state, &id)?;
     let Some(deleted) = state.store().take(&id).map_err(err)? else { return Ok(()) };
     state.trash.lock().unwrap().push((id.clone(), deleted));
     let handle = app.clone();
@@ -403,6 +413,7 @@ pub fn pin_item(app: AppHandle, state: State<'_, AppState>, id: String, pinned: 
     if !s.history.pins_enabled {
         return Err("Pins are turned off in Settings".into());
     }
+    check_id(&state, &id)?;
     let max = (!state.is_pro()).then_some(FREE_MAX_PINS);
     match state.store().set_pinned(&id, pinned, max).map_err(err)? {
         PinResult::LimitReached => Err("pin_limit".into()),
@@ -416,6 +427,7 @@ pub fn pin_item(app: AppHandle, state: State<'_, AppState>, id: String, pinned: 
 
 #[tauri::command]
 pub fn reorder_pins(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> Res<()> {
+    lock::check(&state)?;
     state.store().reorder_pins(&ids).map_err(err)?;
     let _ = app.emit("items:changed", ());
     Ok(())
@@ -426,13 +438,28 @@ pub fn set_collection(app: AppHandle, state: State<'_, AppState>, id: String, co
     if !state.is_pro() {
         return Err("pro_required".into());
     }
+    check_id(&state, &id)?;
     state.store().set_collection(&id, collection_id.as_deref()).map_err(err)?;
     let _ = app.emit("items:changed", ());
     Ok(())
 }
 
+/// Hide a card until it is unlocked, or stop hiding it.
+#[tauri::command]
+pub fn set_private(app: AppHandle, state: State<'_, AppState>, id: String, private: bool) -> Res<()> {
+    check_id(&state, &id)?;
+    if !state.store().set_private(&id, private).map_err(err)? {
+        return Err("This card can't be made private".into());
+    }
+    let _ = app.emit("items:changed", ());
+    crate::tray::refresh(&app);
+    reminders::check(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn toggle_task(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    check_id(&state, &id)?;
     state.store().toggle_done(&id).map_err(err)?;
     let _ = app.emit("items:changed", ());
     reminders::check(&app);
@@ -449,6 +476,7 @@ const UNDO_CLEAR_FOR: Duration = Duration::from_secs(60);
 
 pub fn clear(app: &AppHandle, keep_pinned: bool) -> Res<usize> {
     let state = app.state::<AppState>();
+    lock::check_clear(&state)?;
     let n = state.store().clear(keep_pinned).map_err(err)?;
     state.trash.lock().unwrap().clear();
     let round = state.clears.fetch_add(1, Ordering::Relaxed) + 1;
@@ -579,6 +607,7 @@ pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) ->
     let kind = if note.task { Kind::Task } else { Kind::Note };
     let id = match &note.id {
         Some(id) => {
+            check_id(&state, id)?;
             if !state.store().update_note(id, kind, &text, &note.tags, now_ms()).map_err(err)? {
                 return Err("This note no longer exists".into());
             }
@@ -741,6 +770,7 @@ pub fn save_reply(app: AppHandle, state: State<'_, AppState>, reply: ReplyInput)
     let name = Some(reply.name.trim()).filter(|n| !n.is_empty());
     match &reply.id {
         Some(id) => {
+            check_id(&state, id)?;
             if !state.store().update_reply(id, name, &reply.text).map_err(err)? {
                 return Err("This reply no longer exists".into());
             }
@@ -874,6 +904,7 @@ pub fn save_collection(app: AppHandle, state: State<'_, AppState>, collection: C
 
 #[tauri::command]
 pub fn delete_collection(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    lock::check(&state)?;
     state.store().delete_collection(&id).map_err(err)?;
     let mut s = state.settings();
     let pocket = format!("c:{id}");
@@ -1125,7 +1156,7 @@ pub fn export_history(state: State<'_, AppState>, path: String, password: Option
     if !state.is_pro() {
         return Err("pro_required".into());
     }
-    lock::check(&state, false)?;
+    lock::check(&state)?;
     let json = state.store().export_json().map_err(err)?;
     let file = match password {
         Some(p) => backup::lock(&json, &p)?,
@@ -1139,6 +1170,7 @@ pub fn import_history(app: AppHandle, state: State<'_, AppState>, path: String, 
     if !state.is_pro() {
         return Err("pro_required".into());
     }
+    lock::check(&state)?;
     let json = backup::open(&fs::read_to_string(path).map_err(err)?, password.as_deref())?;
     let n = state.store().import_json(&json, now_ms()).map_err(err)?;
     let _ = app.emit("items:changed", ());

@@ -356,6 +356,13 @@ pub struct AppStateFlags {
     pub hidden: bool,
 }
 
+/// What protects the history. It is kept inside the encrypted history, so that editing the settings file cannot switch it off.
+#[derive(Serialize, Deserialize)]
+struct Guarded {
+    privacy: Privacy,
+    hidden: bool,
+}
+
 const LOCK_AFTER: &[u32] = &[0, 1, 5, 15, 60];
 const DURATIONS_CLEAR: &[u32] = &[10, 30, 60, 120];
 
@@ -421,6 +428,17 @@ impl Settings {
             h.trim_whitespace = false;
 
             self.capture.export = "none".into();
+        }
+    }
+
+    pub fn guarded(&self) -> String {
+        serde_json::to_string(&Guarded { privacy: self.privacy.clone(), hidden: self.state.hidden }).unwrap_or_default()
+    }
+
+    pub fn apply_guarded(&mut self, json: &str) {
+        if let Ok(g) = serde_json::from_str::<Guarded>(json) {
+            self.privacy = g.privacy;
+            self.state.hidden = g.hidden;
         }
     }
 

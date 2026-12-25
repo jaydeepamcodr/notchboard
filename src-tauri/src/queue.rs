@@ -89,8 +89,8 @@ pub fn paste_next(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     let first = state.queue.lock().unwrap().ids.front().cloned();
-    let private = first.and_then(|id| state.store().get(&id).ok().flatten()).is_some_and(|i| i.sensitive);
-    if lock::check(&state, private).is_err() {
+    let first = first.and_then(|id| state.store().get(&id).ok().flatten());
+    if lock::is_locked(&state) || first.is_some_and(|i| lock::hides(&state, &i)) {
         return ingest::warn(app, "Notchboard is locked", Some("Open it to unlock".into()));
     }
     let pasted = loop {

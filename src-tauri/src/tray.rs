@@ -122,7 +122,13 @@ fn confirm_clear(app: &AppHandle) {
         .buttons(MessageDialogButtons::OkCancelCustom("Clear".into(), "Cancel".into()))
         .show(move |ok| {
             if ok {
-                let _ = crate::commands::clear(&handle, true);
+                let handle = handle.clone();
+                std::thread::spawn(move || {
+                    let locked = crate::commands::clear(&handle, true).is_err_and(|e| e == "locked");
+                    if locked && crate::lock::unlock(&handle).is_ok() {
+                        let _ = crate::commands::clear(&handle, true);
+                    }
+                });
             }
         });
 }

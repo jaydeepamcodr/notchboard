@@ -55,7 +55,7 @@ let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false
 
 function lockNow() {
   const all = settings.privacy.lock === "all" || settings.state.hidden;
-  return { all: all && !unlocked, private: (all || settings.privacy.lock === "private") && !unlocked };
+  return { all: all && !unlocked, private: !unlocked, password: true };
 }
 
 function lockChanged() {
@@ -120,7 +120,9 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
   const a = args as Record<string, any>;
   const r = (v: unknown) => v as T;
   const item = () => items.find((i) => i.id === a.id);
-  if (["get_item_full", "get_item_text", "copy_item", "paste_item"].includes(cmd) && (lockNow().all || (lockNow().private && item()?.sensitive))) throw "locked";
+  const hides = (i?: Item) => !unlocked && (lockNow().all || (!!i?.sensitive && (settings.privacy.lock !== "off" || !i.expiresAt)));
+  if (["get_item_full", "get_item_text", "copy_item", "paste_item", "delete_item", "pin_item", "set_private", "toggle_task", "open_link", "open_item"].includes(cmd) && hides(item())) throw "locked";
+  if (cmd === "clear_history" && (lockNow().all || (!unlocked && items.some((i) => i.sensitive && !i.expiresAt)))) throw "locked";
   switch (cmd) {
     case "lock_state":
       return r(lockNow());
@@ -145,14 +147,13 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
         tallies: [
           { what: "since", n: 0, lastAt: now - 9 * 86_400_000 }, { what: "private", n: 14, lastAt: now - 3_600_000 },
           { what: "password", n: 6, lastAt: now - 7_200_000 }, { what: "ignored", n: 3, lastAt: now - 7_200_000 },
-          { what: "cleared", n: 11, lastAt: now - 3_600_000 }, { what: "licence", n: 2, lastAt: now - 2 * 86_400_000 },
+          { what: "cleared", n: 11, lastAt: now - 3_600_000 }, { what: "refused", n: 1, lastAt: now - 5 * 3_600_000 }, { what: "licence", n: 2, lastAt: now - 2 * 86_400_000 },
         ],
       });
     case "get_settings":
       return r(settings);
     case "set_settings": {
-      const rank = ["off", "private", "all"];
-      if (rank.indexOf(a.settings.privacy.lock) < rank.indexOf(settings.privacy.lock) && lockNow().private) throw "locked";
+      if (settings.privacy.lock !== "off" && !unlocked && JSON.stringify(a.settings.privacy) !== JSON.stringify(settings.privacy)) throw "locked";
       const lock = settings.privacy.lock;
       settings = a.settings;
       bus.emit("settings:changed", settings);
@@ -169,14 +170,14 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r({ version: "0.1.0 (browser preview)", pro: license.valid, dataDir: "~/Library/Application Support/com.notchboard.app" });
     case "get_items":
       if (lockNow().all) return r([]);
-      return r(list(a.query).map((i) => (i.sensitive && lockNow().private ? { ...i, preview: "", snippet: "" } : i)));
+      return r(list(a.query).map((i) => (hides(i) ? { ...i, preview: "", snippet: "", meta: {}, thumb: undefined, tags: [], files: i.files.map((f) => ({ ...f, path: "", name: "" })) } : i)));
     case "get_counts": {
       const n = (f: ListQuery["filter"]) => list({ filter: f, limit: 999, offset: 0 }).length;
       return r({ link: n("link"), image: n("image"), file: n("file"), code: n("code"), color: n("color"), pinned: n("pinned"), todo: items.filter((i) => i.kind === "task" && !i.done).length });
     }
     case "get_item_full": {
       const it = items.find((i) => i.id === a.id);
-      return r(it ? { text: it.files.length || it.thumb ? null : it.snippet, image: it.thumb ?? null } : null);
+      return r(it ? { text: it.files.length || it.thumb ? null : it.snippet, image: it.thumb ?? null, files: it.files } : null);
     }
     case "latest_files":
       return r({
@@ -242,6 +243,10 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       changed();
       return r(null);
     }
+    case "set_private":
+      items = items.map((i) => (i.id === a.id ? { ...i, sensitive: a.private } : i));
+      changed();
+      return r(null);
     case "toggle_task":
       items = items.map((i) => (i.id === a.id ? { ...i, done: !i.done } : i));
       changed();

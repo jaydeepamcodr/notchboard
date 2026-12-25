@@ -69,6 +69,9 @@ Everything important from it is in this file; the code is the source of truth wh
   the Keychain asks again after every rebuild; the first release build moves it to the Keychain. A plain history from an older version is converted once, on start.
   When the Keychain refuses, the saved history stays closed and copies only last until quit. A history whose key is gone is moved to `unreadable-<time>/`, never deleted.
 - **Lock** (`privacy.lock`: off, private cards, everything) with Touch ID or the Mac password (`lock.rs`). It is checked in Rust: commands answer `locked`, and `api.ts` then asks and tries again.
+  While locked, cards can't be changed or deleted, protected settings can't be changed, and copy messages and reminders don't show their text. An open shelf locks after 3 minutes without use.
+  The privacy settings live in the encrypted history too (`prefs`, "guarded"), and that copy wins over `settings.json`, so editing the file doesn't switch the lock off.
+  **Private cards** (right-click → Make Private): `sensitive` without `expires_at`. They always need unlocking, whatever the lock setting is, and are never removed automatically. Saved replies can't be private.
   It keeps people at the Mac out; the key itself does not need Touch ID. **Hide everything** (⌥⇧X) clears the clipboard, closes and locks, whatever the lock setting is.
 - Link titles are only fetched from addresses on the internet (`net.rs`, `links.rs`), never the local network, and at most 512 KB.
 - Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
@@ -84,7 +87,7 @@ Everything important from it is in this file; the code is the source of truth wh
 
 | Check | Result on Linux |
 |---|---|
-| `cargo test -p notchboard-core` | 109 tests pass |
+| `cargo test -p notchboard-core` | 113 tests pass |
 | `cargo check -p notchboard` (Linux, uses `platform/fallback.rs`) | clean, no warnings |
 | `cargo check -p notchboard --target aarch64-apple-darwin` | clean, no warnings (type-checks all objc2 code) |
 | `npm run build` (tsc + vite) | clean |
@@ -207,7 +210,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `smart.rs` — smart search: type words ("images", "links"), days ("today", "last week"), "pinned"; other words must all match.
 - `transform.rs` — text fixes: `upper lower title json blankLines oneLine`.
 - `places.rs` — the places of the shelf, and which one to open for an app (`pick`).
-- `store.rs` — SQLite store: tables `items`, `collections`, `app_icons`, `habits`, `tallies` (numbers for the privacy page); `user_version` 4 (2 = `remind_at`, 3 = `habits`, 4 = `tallies`).
+- `store.rs` — SQLite store: tables `items`, `collections`, `app_icons`, `habits`, `tallies` (numbers for the privacy page); `prefs`; `user_version` 5 (2 = `remind_at`, 3 = `habits`, 4 = `tallies`, 5 = `prefs`).
   Saved replies are items of kind `reply` (name in `meta.title`): only in the `replies` filter, never cleaned up or cleared.
   Insert with dedupe (content hash), list with filters/search (search done in Rust over ≤5000 rows), pins with limit + order,
   collections, tasks done, link titles, cleanup (retention + max items; pinned/notes/tasks never auto-removed; expired hidden),
@@ -291,7 +294,7 @@ permissions:  check_permissions → {accessibility, clipboard: granted|ask|denie
               open_system_settings(accessibility|automation|clipboard|files), running_apps
 licence:      license_status, license_activate(key), license_deactivate, open_buy_page
 export:       test_export, export_history(path, password?), import_history(path, password?) (errors `password_needed`, `wrong_password`)
-privacy:      lock_state → {all, private}, unlock (errors: `cancelled`), hide_everything, privacy_report
+privacy:      lock_state → {all, private, password}, unlock (errors: `cancelled`), hide_everything, privacy_report, set_private(id, private)
 app:          open_settings(tab?), open_welcome
               drop_into(pocket?) (answers `drop:land`; without an answer the drop is kept as a card after 1 s)
 ```
@@ -299,7 +302,7 @@ Filters: `any` (= all + replies, for search) `all text link image file code note
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
-`reminder:changed {id,text,at}|null`, `lock:changed {all,private}`, `queue:changed {collecting,left,total,next}`, `drop:over {x,y,files}|null`, `drop:land {x,y,files}`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
+`reminder:changed {id,text,at}|null`, `lock:changed {all,private,password}`, `queue:changed {collecting,left,total,next}`, `drop:over {x,y,files}|null`, `drop:land {x,y,files}`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
 
 ---
 

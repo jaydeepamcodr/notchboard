@@ -37,7 +37,7 @@ export const appInfo = () => call<AppInfo>("app_info");
 export const tipShown = (count: number) => call<void>("tip_shown", { count });
 export const markSeen = () => call<void>("mark_seen");
 export const finishOnboarding = (choices: { confirm: boolean; history: boolean; capture: boolean; sensitive: boolean; hover: boolean }) =>
-  call<void>("finish_onboarding", { choices });
+  open<void>("finish_onboarding", { choices });
 
 export const getItems = (query: ListQuery) => call<Item[]>("get_items", { query });
 export const getItemFull = (id: string) => open<FullView | null>("get_item_full", { id });
@@ -47,23 +47,25 @@ export const copyItem = (id: string, plain = false) => open<void>("copy_item", {
 export const pasteItem = (id: string, plain = false) => open<void>("paste_item", { id, plain });
 export const pasteText = (text: string) => call<void>("paste_text", { text });
 export const pasteIndex = (index: number) => open<void>("paste_index", { index });
-export const deleteItem = (id: string) => call<void>("delete_item", { id });
+export const deleteItem = (id: string) => open<void>("delete_item", { id });
 export const restoreItem = (id: string) => call<void>("restore_item", { id });
-export const pinItem = (id: string, pinned: boolean) => call<void>("pin_item", { id, pinned });
-export const reorderPins = (ids: string[]) => call<void>("reorder_pins", { ids });
-export const setCollection = (id: string, collectionId: string | null) => call<void>("set_collection", { id, collectionId });
-export const toggleTask = (id: string) => call<void>("toggle_task", { id });
-export const clearHistory = (keepPinned: boolean) => call<number>("clear_history", { keepPinned });
+export const pinItem = (id: string, pinned: boolean) => open<void>("pin_item", { id, pinned });
+export const reorderPins = (ids: string[]) => open<void>("reorder_pins", { ids });
+export const setCollection = (id: string, collectionId: string | null) => open<void>("set_collection", { id, collectionId });
+/** Hide a card until it is unlocked, or stop hiding it. */
+export const setPrivate = (id: string, on: boolean) => open<void>("set_private", { id, private: on });
+export const toggleTask = (id: string) => open<void>("toggle_task", { id });
+export const clearHistory = (keepPinned: boolean) => open<number>("clear_history", { keepPinned });
 export const undoClear = () => call<number>("undo_clear");
 export const capture = (text: string) => call<Item | null>("capture", { text });
-export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
+export const saveNote = (note: NoteInput) => open<Item | null>("save_note", { note });
 
 export const getCounts = () => call<Counts>("get_counts");
 export const fileThumb = (id: string, large = false) => call<FileThumb | null>("file_thumb", { id, large });
 export const parseReminder = (text: string) => call<{ at: number; text: string } | null>("parse_reminder", { text });
 export const getReminder = () => call<Reminder | null>("get_reminder");
 export const reminderAction = (id: string, action: "done" | "snooze" | "dismiss", minutes?: number) => call<void>("reminder_action", { id, action, minutes });
-export const saveReply = (reply: { id?: string; name: string; text: string }) => call<void>("save_reply", { reply });
+export const saveReply = (reply: { id?: string; name: string; text: string }) => open<void>("save_reply", { reply });
 export const copyImageText = (id: string) => open<void>("copy_image_text", { id });
 export const fixText = (id: string, fix: TextFix) => open<void>("fix_text", { id, fix });
 export const queueGet = () => call<QueueState>("queue_get");
@@ -73,17 +75,17 @@ export const queueClear = () => call<void>("queue_clear");
 
 export const getCollections = () => call<Collection[]>("get_collections");
 export const saveCollection = (collection: Collection) => call<Collection>("save_collection", { collection });
-export const deleteCollection = (id: string) => call<void>("delete_collection", { id });
+export const deleteCollection = (id: string) => open<void>("delete_collection", { id });
 
 export const latestFiles = () => call<LatestFiles>("latest_files");
 export const keepLatest = (path: string) => call<Item>("keep_latest", { path });
 
 export const prepareDrag = (id: string) => call<DragPayload>("prepare_drag", { id });
 export const openLink = (id: string) => open<void>("open_link", { id });
-export const copyFilePath = (id: string) => call<void>("copy_file_path", { id });
+export const copyFilePath = (id: string) => open<void>("copy_file_path", { id });
 export const copyText = (text: string) => call<void>("copy_text", { text });
 export const openItem = (id: string) => open<void>("open_item", { id });
-export const revealItem = (id: string) => call<void>("reveal_item", { id });
+export const revealItem = (id: string) => open<void>("reveal_item", { id });
 
 export const shelfSetInteractive = (interactive: boolean) => call<void>("shelf_set_interactive", { interactive });
 export const shelfSetKept = (kept: boolean) => call<void>("shelf_set_kept", { kept });
@@ -103,7 +105,7 @@ export const openBuyPage = () => call<void>("open_buy_page");
 
 export const testExport = () => call<void>("test_export");
 export const exportHistory = (path: string, password?: string) => open<void>("export_history", { path, password });
-export const importHistory = (path: string, password?: string) => call<number>("import_history", { path, password });
+export const importHistory = (path: string, password?: string) => open<number>("import_history", { path, password });
 
 export const lockState = () => call<LockState>("lock_state");
 /** Shows the Touch ID window. Rejects with "cancelled" when it is closed. */

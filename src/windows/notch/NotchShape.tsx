@@ -26,6 +26,10 @@ interface Props {
   shown: Shown | null;
   shelf: ShelfOpen | null;
   locked: boolean;
+  /** The lock is coming undone. */
+  unlocking: boolean;
+  /** Just unlocked: the cards rise out of the pocket. */
+  rise: boolean;
   reminder: Reminder | null;
   badge: number;
 }
@@ -79,7 +83,7 @@ function Ear({ side, show }: { side: "left" | "right"; show: boolean }) {
   );
 }
 
-export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, locked, reminder, badge }: Props) {
+export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, locked, unlocking, rise, reminder, badge }: Props) {
   const reduceMotion = useReducedMotion();
   const reminding = reminder !== null && !shelf;
   const confirming = shown !== null && !shelf && !reminding && s.confirm.enabled;
@@ -154,10 +158,10 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
                   <SheetCorner side="right" />
                 </>
               )}
-              {locked ? (
-                <LockScreen settings={s} via={shelf.via} openCount={shelf.count} />
+              {locked || unlocking ? (
+                <LockScreen settings={s} ask={shelf.ask && shelf.via !== "hover" && shelf.via !== "drop"} openCount={shelf.count} opened={!locked} />
               ) : (
-                <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} pocket={shelf.pocket} app={shelf.app} openCount={shelf.count} toast={shown} />
+                <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} pocket={shelf.pocket} app={shelf.app} openCount={shelf.count} toast={shown} rise={rise} />
               )}
             </motion.div>
           )}

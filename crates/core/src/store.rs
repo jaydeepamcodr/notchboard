@@ -171,6 +171,26 @@ pub struct Item {
     pub remind_at: Option<i64>,
 }
 
+impl Item {
+    /// Made private by the user: needs unlocking whatever the lock setting is.
+    pub fn is_kept_private(&self) -> bool {
+        self.sensitive && self.expires_at.is_none()
+    }
+
+    /// Leave only what may be seen of a locked card.
+    pub fn redact(&mut self) {
+        self.preview.clear();
+        self.snippet.clear();
+        self.meta = Meta::default();
+        self.thumb = None;
+        self.tags.clear();
+        for f in &mut self.files {
+            f.path.clear();
+            f.name.clear();
+        }
+    }
+}
+
 /// Everything needed to put an item back on the clipboard or drag it.
 #[derive(Debug, Clone)]
 pub struct Full {
@@ -548,6 +568,14 @@ impl Store {
                 crate::now_ms()
             ))?;
         }
+        if version < 5 {
+            self.conn.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS prefs (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                PRAGMA user_version = 5;
+                COMMIT;",
+            )?;
+        }
         // A cleared history waits here for Undo, in memory only.
         self.conn.execute_batch("CREATE TEMP TABLE cleared AS SELECT * FROM items WHERE 0")?;
         Ok(())
@@ -809,16 +837,20 @@ impl Store {
                     if images && it.kind == Kind::File && !it.is_image_file() {
                         continue;
                     }
-                    let full_text = if it.sensitive { String::new() } else { it.snippet.to_lowercase() };
-                    let hay = [
-                        full_text,
-                        r.text.as_deref().filter(|_| !it.sensitive).and_then(|t| self.open_text(t)).unwrap_or_default().to_lowercase(),
-                        it.meta.domain.clone().unwrap_or_default().to_lowercase(),
-                        it.meta.title.clone().unwrap_or_default().to_lowercase(),
-                        it.source_name.clone().unwrap_or_default().to_lowercase(),
-                        it.files.iter().map(|f| f.name.to_lowercase()).collect::<Vec<_>>().join(" "),
-                        it.tags.join(" "),
-                    ];
+                    // Finding a private card by its words would tell what is in it.
+                    let hay = if it.sensitive {
+                        vec![it.source_name.clone().unwrap_or_default().to_lowercase()]
+                    } else {
+                        vec![
+                            it.snippet.to_lowercase(),
+                            r.text.as_deref().and_then(|t| self.open_text(t)).unwrap_or_default().to_lowercase(),
+                            it.meta.domain.clone().unwrap_or_default().to_lowercase(),
+                            it.meta.title.clone().unwrap_or_default().to_lowercase(),
+                            it.source_name.clone().unwrap_or_default().to_lowercase(),
+                            it.files.iter().map(|f| f.name.to_lowercase()).collect::<Vec<_>>().join(" "),
+                            it.tags.join(" "),
+                        ]
+                    };
                     let has = |word: &str| hay.iter().any(|h| h.contains(word));
                     let kind_fits = smart.kinds.is_empty()
                         || smart.kinds.contains(&it.kind)
@@ -964,6 +996,15 @@ impl Store {
         Ok(())
     }
 
+    /// Private until the user says otherwise. Copies that were found to be sensitive expire, and stay as they are.
+    pub fn set_private(&self, id: &str, private: bool) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE items SET sensitive = ?2 WHERE id = ?1 AND expires_at IS NULL AND kind != 'reply'",
+            params![id, private],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn toggle_done(&self, id: &str) -> Result<()> {
         self.conn.execute(
                 "UPDATE items SET remind_at = CASE WHEN done = 0 THEN NULL ELSE remind_at END, done = 1 - done
@@ -1071,7 +1112,7 @@ impl Store {
     // ---------- maintenance ----------
 
     /// Remove expired items, items past retention, items over the limit, then unreferenced files.
-    /// Pinned items, notes and tasks are never removed automatically.
+    /// Pinned items, private cards, notes and tasks are never removed automatically.
     pub fn cleanup(&self, now: i64, retention_days: u32, max_items: u32) -> Result<usize> {
         let mut removed = self
             .conn
@@ -1079,14 +1120,14 @@ impl Store {
         if retention_days > 0 {
             let cutoff = now - retention_days as i64 * 24 * 60 * 60 * 1000;
             removed += self.conn.execute(
-                "DELETE FROM items WHERE pinned = 0 AND kind NOT IN ('note','task','reply') AND last_used_at < ?1",
+                "DELETE FROM items WHERE pinned = 0 AND sensitive = 0 AND kind NOT IN ('note','task','reply') AND last_used_at < ?1",
                 params![cutoff],
             )?;
         }
         if max_items > 0 {
             removed += self.conn.execute(
                 "DELETE FROM items WHERE id IN (
-                    SELECT id FROM items WHERE pinned = 0 AND kind NOT IN ('note','task','reply')
+                    SELECT id FROM items WHERE pinned = 0 AND sensitive = 0 AND kind NOT IN ('note','task','reply')
                     ORDER BY last_used_at DESC LIMIT -1 OFFSET ?1)",
                 params![max_items],
             )?;
@@ -1177,6 +1218,20 @@ impl Store {
         Ok(self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?)
     }
 
+    // ---------- settings kept with the history ----------
+
+    pub fn pref(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM prefs WHERE name = ?1", params![name], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_pref(&self, name: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO prefs VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            params![name, value],
+        )?;
+        Ok(())
+    }
+
     // ---------- privacy page ----------
 
     pub fn tally(&self, what: &str, now: i64) -> Result<()> {
@@ -1191,6 +1246,11 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT what, n, last_at FROM tallies")?;
         let rows = stmt.query_map([], |r| Ok(Tally { what: r.get(0)?, n: r.get(1)?, last_at: r.get(2)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The user made at least one card private.
+    pub fn keeps_private(&self) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE sensitive = 1 AND expires_at IS NULL)", [], |r| r.get(0))?)
     }
 
     /// Items marked private that are stored now.
@@ -1835,6 +1895,60 @@ mod tests {
         let find = |q: &str| s.list(&ListQuery { filter: "all".into(), query: Some(q.into()), ..Default::default() }, 10).unwrap().len();
         assert_eq!((find("482913"), find("safari")), (0, 1));
         assert_eq!(s.count_private(10).unwrap(), 1);
+    }
+
+    #[test]
+    fn cards_can_be_made_private() {
+        let (s, _t) = store();
+        let id = s.insert(text_item("salary is 4200"), true, 1).unwrap().id;
+        s.insert(text_item("bread"), true, 2).unwrap();
+        assert!(s.set_private(&id, true).unwrap());
+        assert!(s.get(&id).unwrap().unwrap().is_kept_private());
+        assert!(s.list(&ListQuery { query: Some("salary".into()), ..all() }, 5).unwrap().is_empty());
+
+        // Copied again it is still the same private card.
+        assert_eq!(s.insert(text_item("salary is 4200"), true, 3).unwrap().id, id);
+        assert!(s.get(&id).unwrap().unwrap().sensitive);
+        s.cleanup(400 * 86_400_000, 1, 1).unwrap();
+        assert_eq!(s.list(&all(), 5).unwrap().iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [id.clone()]);
+
+        assert!(s.set_private(&id, false).unwrap());
+        assert_eq!(s.list(&ListQuery { query: Some("salary".into()), ..all() }, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_locked_card_shows_nothing() {
+        let (s, _t) = store();
+        let mut link = secret_link();
+        link.files = vec!["/tmp/secret-plan.pdf".into()];
+        let id = s.insert(link, true, 1).unwrap().id;
+        let mut item = s.get(&id).unwrap().unwrap();
+        item.redact();
+        let json = serde_json::to_string(&item).unwrap().to_lowercase();
+        assert!(!json.contains("secret") && !json.contains("http"), "{json}");
+    }
+
+    #[test]
+    fn expiring_copies_cannot_be_kept() {
+        let (s, _t) = store();
+        let id = s.insert(NewItem { sensitive: true, expires_at: Some(50), ..text_item("482913") }, true, 1).unwrap().id;
+        assert!(!s.set_private(&id, false).unwrap());
+        s.cleanup(60, 0, 0).unwrap();
+        assert!(s.get(&id).unwrap().is_none());
+    }
+
+    #[test]
+    fn prefs_are_kept_in_the_history() {
+        let (s, _t) = store();
+        assert_eq!(s.pref("guarded").unwrap(), None);
+        let mut now = crate::settings::Settings::default();
+        now.privacy.lock = "all".into();
+        now.state.hidden = true;
+        s.set_pref("guarded", "old").unwrap();
+        s.set_pref("guarded", &now.guarded()).unwrap();
+        let mut edited = crate::settings::Settings::default();
+        edited.apply_guarded(&s.pref("guarded").unwrap().unwrap());
+        assert_eq!((edited.privacy.lock.as_str(), edited.state.hidden), ("all", true));
     }
 
     #[test]

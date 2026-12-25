@@ -8,7 +8,7 @@ import { isTauri } from "../../lib/tauri";
 import type { FileThumb, Item } from "../../lib/types";
 import { onColor } from "../../components/brand";
 import { Bell, Copy, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
-import { canOpen, isImageFile, type MenuAction } from "./ContextMenu";
+import { canOpen, isImageFile, isKeptPrivate, type MenuAction } from "./ContextMenu";
 
 export const CARD_W = 190;
 export const GRID_W = 136;
@@ -45,19 +45,24 @@ interface Props {
 }
 
 const DRAG_THRESHOLD = 5;
+const REVEAL_MS = 5000;
+/** A card the user made private can be long, and is not a code to read off quickly. */
+const REVEAL_KEPT_MS = 20_000;
 
-function Card({ item, selected, quiet, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError, onLift, onLand, fromPocket }: Props) {
+function Card({ item: stored, selected, quiet, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError, onLift, onLand, fromPocket }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
+  const kept = isKeptPrivate(stored);
+  const item = kept && revealed !== null ? { ...stored, sensitive: false } : stored;
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
   const [settled, setSettled] = useState(false);
   const missing = item.kind === "file" && item.files.length > 0 && item.files.every((f) => !f.exists);
 
   useEffect(() => {
-    if (!revealed) return;
-    const t = window.setTimeout(() => setRevealed(null), 5000);
+    if (revealed === null) return;
+    const t = window.setTimeout(() => setRevealed(null), kept ? REVEAL_KEPT_MS : REVEAL_MS);
     return () => window.clearTimeout(t);
-  }, [revealed]);
+  }, [revealed, kept]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setSettled(true), 700);
@@ -93,7 +98,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
 
   function onMouseMove(e: ReactMouseEvent) {
     const d = down.current;
-    if (!d || dragging.current || missing || (item.sensitive && !revealed)) return;
+    if (!d || dragging.current || missing || (item.sensitive && revealed === null)) return;
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > DRAG_THRESHOLD) {
       down.current = null;
       onLift?.(e);
@@ -104,14 +109,15 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
   function onMouseUp(e: ReactMouseEvent) {
     if (!down.current) return;
     down.current = null;
-    if (item.sensitive && !revealed && !e.metaKey && !e.shiftKey) {
+    if (item.sensitive && revealed === null && !e.metaKey && !e.shiftKey) {
       getItemFull(item.id).then((f) => setRevealed(f?.text ?? ""), (e) => onError(errorText(e)));
       return;
     }
     onActivate(e);
   }
 
-  const thumb = useFileThumb(item);
+  const filePicture = useFileThumb(item);
+  const thumb = item.sensitive ? null : filePicture;
   const cover = item.kind === "image" && !item.sensitive ? item.thumb : thumb && !thumb.icon && !missing ? thumb.src : undefined;
   const picture = !!cover;
   const page = picture && item.kind === "file" && !isImageFile(item);
@@ -186,6 +192,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
             item.kind !== "reply" && ago(item.lastUsedAt)
           )}
         </span>
+        {kept && !item.sensitive && <LockLine className="size-2.5 shrink-0" />}
         {item.pinned && <Pin className="size-2.5 shrink-0" />}
       </div>
       {onSource && item.sourceName && (
@@ -288,7 +295,7 @@ function Body({ item, thumb, revealed, compact, height, onToggleTask }: { item: 
         )}
         <span className="flex gap-1.5 text-[11px] leading-[15px] text-ink/70">
           <LockLine className="mt-px size-3 shrink-0" />
-          {revealed !== null ? "Hides in 5s" : left !== null ? compact && height < 90 ? `Gone in ${left}s` : `Click to reveal. Gone in ${left}s` : "Click to reveal"}
+          {revealed !== null ? "Hides in 5s" : left !== null ? compact && height < 90 ? `Gone in ${left}s` : `Click to reveal. Gone in ${left}s` : "Click to show"}
         </span>
       </div>
     );

@@ -56,8 +56,9 @@ pub fn run() {
             let license = license::load_record();
             let dev_pro = dev_pro_override();
             let pro = dev_pro || license.as_ref().is_some_and(|r| r.is_active(now_ms()));
-            let settings = settings::load(&settings_path, pro);
+            let mut settings = settings::load(&settings_path, pro);
             let (store, saved) = vault::open(&data_dir, &cache_dir)?;
+            settings::load_guarded(&mut settings, &store, pro)?;
 
             app.manage(AppState {
                 settings: RwLock::new(settings),
@@ -185,6 +186,7 @@ pub fn run() {
             commands::drop_into,
             commands::lock_state,
             commands::unlock,
+            commands::set_private,
             commands::hide_everything,
             commands::privacy_report,
         ])

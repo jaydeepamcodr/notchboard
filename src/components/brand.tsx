@@ -18,7 +18,7 @@ export function accentStyle(hex: string): CSSProperties {
   };
 }
 
-const POCKET = "M3.5 4h4.6v1.4c0 1 .8 1.8 1.8 1.8h4.2c1 0 1.8-.8 1.8-1.8V4h4.6v11.2c0 1-.5 1.9-1.4 2.4L12 21.6l-7.1-4c-.9-.5-1.4-1.4-1.4-2.4V4Z";
+export const POCKET = "M3.5 4h4.6v1.4c0 1 .8 1.8 1.8 1.8h4.2c1 0 1.8-.8 1.8-1.8V4h4.6v11.2c0 1-.5 1.9-1.4 2.4L12 21.6l-7.1-4c-.9-.5-1.4-1.4-1.4-2.4V4Z";
 const SEAM = "M5.7 9.6h12.6M5.7 12v2.9c0 .5.3.9.7 1.2l5.6 3.1 5.6-3.1c.4-.3.7-.7.7-1.2V12";
 
 /** Patch pocket with a notch cut out of its top edge. */

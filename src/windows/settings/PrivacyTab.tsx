@@ -14,6 +14,7 @@ export default function PrivacyTab({ s, update }: TabProps) {
   const [apps, setApps] = useState<RunningApp[]>([]);
   const [pick, setPick] = useState("");
   const [lockNote, setLockNote] = useState<string | null>(null);
+  const [password, setPassword] = useState(true);
 
   /** Try the fingerprint first, so nobody locks what they can't open. */
   async function setLock(change: (d: Settings) => void) {
@@ -28,6 +29,7 @@ export default function PrivacyTab({ s, update }: TabProps) {
 
   useEffect(() => {
     api.runningApps().then(setApps);
+    api.lockState().then((l) => setPassword(l.password));
   }, []);
 
   const name = (bundle: string) => apps.find((a) => a.bundle === bundle)?.name ?? bundle;
@@ -36,7 +38,13 @@ export default function PrivacyTab({ s, update }: TabProps) {
   return (
     <>
       <Section title="Lock" note={lockNote}>
-        <Row label="Ask for Touch ID" hint="Or your Mac password. It also locks when your Mac does.">
+        {!password && (
+          <Row
+            label={<span className="font-semibold text-red-600 dark:text-red-400">Your Mac has no password</span>}
+            hint="Anyone can unlock Notchboard until you set one in System Settings → Users & Groups."
+          />
+        )}
+        <Row label="Ask for Touch ID" hint="Or your Mac password. It also locks when your Mac does, or after a few minutes without use. Right-click a card to make just that one private.">
           <Select
             value={p.lock}
             options={[

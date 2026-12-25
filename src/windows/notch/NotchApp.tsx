@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "motion/react";
 import { getGeometry, getItems, getReminder, lockState, shelfClose } from "../../lib/api";
 import { useAppearance } from "../../lib/appearance";
 import * as bus from "../../lib/bus";
@@ -16,9 +17,13 @@ export interface ShelfOpen {
   /** Opened on this pocket because of the app in front. */
   pocket?: string;
   app?: string;
+  /** It was locked when it opened, so ask for Touch ID right away. */
+  ask: boolean;
 }
 
 const SENSITIVE_EXTRA_MS = 1000;
+/** How long the lock takes to come undone. */
+const UNLOCK_MS = 420;
 
 export default function NotchApp() {
   const { settings } = useSettings();
@@ -28,7 +33,11 @@ export default function NotchApp() {
   const [shown, setShown] = useState<Shown | null>(null);
   const [shelf, setShelf] = useState<ShelfOpen | null>(null);
   const [reminder, setReminder] = useState<Reminder | null>(null);
-  const [locked, setLocked] = useState(false);
+  const [locked, setLockedState] = useState(false);
+  const lockedNow = useRef(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [rise, setRise] = useState(false);
+  const still = useReducedMotion() || settings?.notch.animation === "minimal";
   const [hidden, setHidden] = useState(false);
   const [badge, setBadge] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -47,9 +56,29 @@ export default function NotchApp() {
 
   const openShelf = useCallback((via: OpenVia, pocket?: string | null, app?: string | null) => {
     opens.current += 1;
-    setShelf({ via, count: opens.current, pocket: pocket ?? undefined, app: app ?? undefined });
+    setShelf({ via, count: opens.current, pocket: pocket ?? undefined, app: app ?? undefined, ask: lockedNow.current });
+    setRise(false);
     setBadge(0);
   }, []);
+
+  const setLocked = useCallback(
+    (now: boolean) => {
+      const opened = lockedNow.current && !now;
+      lockedNow.current = now;
+      setLockedState(now);
+      setUnlocking(opened && !still);
+      setRise(opened);
+      // Locked while open because nobody used it: wait for a click.
+      if (now) setShelf((s) => s && { ...s, ask: false });
+    },
+    [still],
+  );
+
+  useEffect(() => {
+    if (!unlocking) return;
+    const t = window.setTimeout(() => setUnlocking(false), UNLOCK_MS);
+    return () => window.clearTimeout(t);
+  }, [unlocking]);
 
   useEffect(() => {
     getGeometry().then((g) => g && setGeometry(g));
@@ -64,7 +93,7 @@ export default function NotchApp() {
       onReminder(setReminder),
       onLock((l) => setLocked(l.all)),
     ]);
-  }, [show, openShelf]);
+  }, [show, openShelf, setLocked]);
 
   const showBadge = settings?.notch.showBadge ?? false;
   const lastSeen = settings?.state.lastSeenAt ?? 0;
@@ -94,6 +123,8 @@ export default function NotchApp() {
         shown={shown}
         shelf={shelf}
         locked={locked}
+        unlocking={unlocking}
+        rise={rise}
         reminder={reminder}
         badge={shelf ? 0 : badge}
       />

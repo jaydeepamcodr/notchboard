@@ -38,6 +38,14 @@ pub fn screen_locked() -> bool {
     false
 }
 
+pub fn has_password() -> bool {
+    true
+}
+
+pub fn idle_seconds() -> f64 {
+    0.0
+}
+
 pub type Snapshot = Vec<Vec<(String, Vec<u8>)>>;
 
 pub fn snapshot_clipboard() -> Option<Snapshot> {

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use notchboard_core::confirm;
 use notchboard_core::now_ms;
 use notchboard_core::settings::Settings;
+use notchboard_core::store::Item;
 use notchboard_core::types::ConfirmKind;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,6 +16,8 @@ use crate::{ingest, platform, queue, shelf, tray};
 pub struct Lock {
     /// Unlocked until this time (ms). While the shelf is open it has no end.
     until: AtomicI64,
+    /// When the open shelf was last used (ms).
+    used_at: AtomicI64,
     /// macOS is asking for the fingerprint or password.
     asking: AtomicBool,
 }
@@ -24,6 +27,9 @@ impl Lock {
         self.asking.load(Ordering::Relaxed)
     }
 }
+
+/// An open shelf that nobody uses locks after this many minutes, or later when "Lock again" is longer.
+const IDLE_MIN: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 enum Reach {
@@ -50,27 +56,37 @@ pub fn is_locked(state: &AppState) -> bool {
     reach(&state.settings()) == Reach::Everything && !is_unlocked(state)
 }
 
-/// Private cards may not be shown.
-pub fn hides_private(state: &AppState) -> bool {
-    reach(&state.settings()) >= Reach::Private && !is_unlocked(state)
+/// This card may not be shown.
+pub fn hides(state: &AppState, item: &Item) -> bool {
+    let reach = reach(&state.settings());
+    let covered = reach == Reach::Everything || (item.sensitive && reach == Reach::Private) || item.is_kept_private();
+    covered && !is_unlocked(state)
 }
 
 /// The UI knows this error and asks to unlock.
-pub fn check(state: &AppState, private: bool) -> Result<(), String> {
-    if is_locked(state) || (private && hides_private(state)) {
-        return Err("locked".into());
-    }
-    Ok(())
+pub fn check(state: &AppState) -> Result<(), String> {
+    if is_locked(state) { Err("locked".into()) } else { Ok(()) }
 }
 
-/// Changing the lock itself needs unlocking first, when that would protect less.
+pub fn check_item(state: &AppState, item: &Item) -> Result<(), String> {
+    if hides(state, item) { Err("locked".into()) } else { Ok(()) }
+}
+
+/// Clearing the history would delete locked cards too.
+pub fn check_clear(state: &AppState) -> Result<(), String> {
+    let private = !is_unlocked(state) && state.store().keeps_private().unwrap_or(false);
+    if private || is_locked(state) { Err("locked".into()) } else { Ok(()) }
+}
+
+/// Settings that protect something can only be changed by whoever can unlock.
 pub fn check_change(state: &AppState, next: &Settings) -> Result<(), String> {
     let now = state.settings();
-    let weaker = reach(next) < reach(&now) || next.privacy.lock_after_min > now.privacy.lock_after_min;
-    if weaker && reach(&now) != Reach::Nothing && !is_unlocked(state) {
-        return Err("locked".into());
+    if reach(&now) == Reach::Nothing || is_unlocked(state) {
+        return Ok(());
     }
-    Ok(())
+    let privacy = next.privacy != now.privacy || next.shortcuts.hide != now.shortcuts.hide;
+    let rest = next.history != now.history || next.capture != now.capture || next.confirm != now.confirm;
+    if privacy || (rest && reach(&now) == Reach::Everything) { Err("locked".into()) } else { Ok(()) }
 }
 
 #[derive(Serialize, Clone)]
@@ -79,10 +95,12 @@ pub struct LockView {
     all: bool,
     /// Private cards are locked.
     private: bool,
+    /// This Mac has a password. Without one there is nothing to unlock with.
+    password: bool,
 }
 
 pub fn view(state: &AppState) -> LockView {
-    LockView { all: is_locked(state), private: hides_private(state) }
+    LockView { all: is_locked(state), private: !is_unlocked(state), password: platform::has_password() }
 }
 
 pub fn changed(app: &AppHandle) {
@@ -95,7 +113,18 @@ pub fn changed(app: &AppHandle) {
 pub fn shelf_opened(state: &AppState) {
     if is_unlocked(state) {
         state.lock.until.store(i64::MAX, Ordering::Relaxed);
+        state.lock.used_at.store(now_ms(), Ordering::Relaxed);
     }
+}
+
+/// The shelf is open and somebody is typing in it or moving over it.
+fn in_use(app: &AppHandle, state: &AppState) -> bool {
+    if platform::idle_seconds() > 1.5 {
+        return false;
+    }
+    let (x, y) = platform::mouse_location();
+    let over = state.geometry.read().unwrap().as_ref().is_some_and(|g| g.shelf_rect().contains(x, y));
+    over || app.get_webview_window("notch").is_some_and(|w| w.is_focused().unwrap_or(false))
 }
 
 pub fn shelf_closed(app: &AppHandle) {
@@ -115,7 +144,7 @@ pub fn lock(app: &AppHandle) {
     changed(app);
 }
 
-/// Called every second: lock when the time is over or the Mac itself was locked.
+/// Called every second: lock when the time is over, nobody uses the open shelf, or the Mac itself was locked.
 pub fn watch(app: &AppHandle) {
     let state = app.state::<AppState>();
     let until = state.lock.until.load(Ordering::Relaxed);
@@ -127,7 +156,16 @@ pub fn watch(app: &AppHandle) {
         if screen && reach(&state.settings()) != Reach::Nothing {
             shelf::close(app, false);
         }
-        lock(app);
+        return lock(app);
+    }
+    if until == i64::MAX {
+        let now = now_ms();
+        let limit = state.settings().privacy.lock_after_min.max(IDLE_MIN) as i64 * 60_000;
+        if in_use(app, &state) {
+            state.lock.used_at.store(now, Ordering::Relaxed);
+        } else if now - state.lock.used_at.load(Ordering::Relaxed) >= limit {
+            lock(app);
+        }
     }
 }
 
@@ -146,12 +184,18 @@ pub fn unlock(app: &AppHandle) -> Result<(), String> {
         state.shelf.disarm();
         let after = state.settings().privacy.lock_after_min.max(1) as i64 * 60_000;
         let until = if state.shelf.is_open() { i64::MAX } else { now_ms() + after };
+        state.lock.used_at.store(now_ms(), Ordering::Relaxed);
         state.lock.until.store(until, Ordering::Relaxed);
     }
     state.lock.asking.store(false, Ordering::Relaxed);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || shelf::take_focus(&handle));
-    answer?;
+    if let Err(e) = answer {
+        if e == "refused" {
+            let _ = state.store().tally("refused", now_ms());
+        }
+        return Err(if e == "refused" || e == "interrupted" { "cancelled".into() } else { e });
+    }
     let mut s = state.settings();
     if s.state.hidden {
         s.state.hidden = false;

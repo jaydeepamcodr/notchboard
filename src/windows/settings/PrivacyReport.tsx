@@ -28,6 +28,7 @@ export default function PrivacyReport({ s }: { s: TabProps["s"] }) {
     return t ? `Used ${times(t.n)}, last on ${day(t.lastAt)}.` : "Not used yet.";
   };
   const since = get("since")?.lastAt;
+  const refused = get("refused");
 
   return (
     <>
@@ -44,7 +45,7 @@ export default function PrivacyReport({ s }: { s: TabProps["s"] }) {
             hint="macOS didn't give Notchboard the key. Nothing is lost, but new copies are only kept until you quit. Quit, open Notchboard again and choose Always Allow."
           />
         )}
-        <Row label="Private cards stored now" hint={s.privacy.sensitiveMode === "dont_store" ? "Private copies are never saved." : "They are hidden and remove themselves."}>
+        <Row label="Private cards stored now" hint={"Cards you made private, and private copies until they remove themselves."}>
           <Count n={r.private} />
         </Row>
       </Section>
@@ -55,6 +56,9 @@ export default function PrivacyReport({ s }: { s: TabProps["s"] }) {
         </Row>
         <Row label="Password manager and ignored app copies">
           <Count n={n("password") + n("ignored")} />
+        </Row>
+        <Row label="Tries to unlock that didn't work" hint={`${refused ? `Last on ${new Date(refused.lastAt).toLocaleString(undefined, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. ` : ""}Closing the Touch ID window counts too.`}>
+          <Count n={n("refused")} />
         </Row>
         <Row label="Clipboard cleared for you">
           <Count n={n("cleared")} />

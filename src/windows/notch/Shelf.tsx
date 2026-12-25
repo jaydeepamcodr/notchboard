@@ -51,6 +51,8 @@ interface Props {
   pocket?: string;
   app?: string;
   openCount: number;
+  /** Just unlocked: the cards come up out of the pocket. */
+  rise: boolean;
   toast: ConfirmPayload | null;
 }
 
@@ -65,7 +67,7 @@ interface Notice {
   action?: { label: string; run: () => void };
 }
 
-export default function Shelf({ settings: s, pro, strip, via, pocket, app, openCount, toast }: Props) {
+export default function Shelf({ settings: s, pro, strip, via, pocket, app, openCount, toast, rise }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>((pocket as Filter | undefined) ?? "all");
@@ -398,7 +400,12 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         else if (a === "paste") await api.pasteItem(item.id);
         else if (a === "pastePlain") await api.pasteItem(item.id, true);
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
-        else if (a === "preview") setPreview(item);
+        else if (a === "private") {
+          await api.setPrivate(item.id, !item.sensitive);
+          if (item.sensitive) say("No longer private.");
+          else if ((await api.lockState()).password) say("Private now. Touch ID or your Mac password shows it.");
+          else say("Hidden, but your Mac has no password, so anyone can show it.");
+        } else if (a === "preview") setPreview(item);
         else if (a === "pick") togglePick(item);
         else if (a === "toReply") {
           await api.saveReply({ name: "", text: await api.getItemText(item.id) });
@@ -1151,7 +1158,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                             onError={handleError}
                             onLift={s.notch.pockets && !item.sensitive ? (e) => setLifted({ item, x: e.clientX, y: e.clientY, over: null }) : undefined}
                             onLand={() => window.setTimeout(() => setLifted((l) => (l?.caught ? l : null)), 250)}
-                            fromPocket={s.notch.pockets && switched}
+                            fromPocket={(s.notch.pockets && switched) || rise}
                           />
                         );
                       })}

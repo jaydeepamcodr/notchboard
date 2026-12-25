@@ -2,20 +2,24 @@ import { useEffect, useState } from "react";
 import { getItemFull } from "../../lib/api";
 import { useFileThumb } from "../../lib/hooks";
 import type { FullView, Item } from "../../lib/types";
-import { canEdit, canOpen } from "./ContextMenu";
+import { canEdit, canOpen, isKeptPrivate } from "./ContextMenu";
 
 export default function Preview({ item, onOpen, onEdit, onClose }: { item: Item; onOpen: () => void; onEdit?: () => void; onClose: () => void }) {
   const [full, setFull] = useState<FullView | null | undefined>(undefined);
 
-  const thumb = useFileThumb(item, true);
+  const files = item.sensitive ? full?.files ?? [] : item.files;
+  const thumb = useFileThumb({ ...item, files }, true);
 
   useEffect(() => {
     let live = true;
-    getItemFull(item.id).then((f) => live && setFull(f));
+    getItemFull(item.id).then(
+      (f) => live && setFull(f),
+      () => live && onClose(),
+    );
     return () => {
       live = false;
     };
-  }, [item.id]);
+  }, [item.id, onClose]);
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-(--popover) p-3" onMouseDown={(e) => e.stopPropagation()}>
@@ -50,13 +54,13 @@ export default function Preview({ item, onOpen, onEdit, onClose }: { item: Item;
           <img src={full.image} alt="" className="mx-auto max-h-full object-contain" />
         ) : full && full.text != null ? (
           <pre className={`m-0 break-words whitespace-pre-wrap ${item.kind === "code" ? "font-mono text-[11px]" : "font-sans"}`}>
-            {item.sensitive ? "••••••  (click the card to reveal)" : full.text}
+            {item.sensitive && !isKeptPrivate(item) ? "••••••  (click the card to reveal)" : full.text}
           </pre>
-        ) : item.files.length > 0 ? (
+        ) : files.length > 0 ? (
           <div className="flex h-full gap-3">
             {thumb && <img src={thumb.src} alt="" className={`h-full min-w-0 object-contain ${thumb.icon ? "max-w-[120px]" : "max-w-[60%] rounded"}`} />}
             <ul className="m-0 min-w-0 flex-1 list-none space-y-1 overflow-y-auto p-0 wrap-anywhere">
-              {item.files.map((f) => (
+              {files.map((f) => (
                 <li key={f.path} className={f.exists ? "" : "text-bad"}>
                   {f.path} {f.exists ? "" : "(missing)"}
                 </li>

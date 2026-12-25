@@ -231,6 +231,8 @@ export interface DropAt {
 export interface LockState {
   all: boolean;
   private: boolean;
+  /** This Mac has a password, so there is something to unlock with. */
+  password: boolean;
 }
 
 export interface PrivacyReport {
@@ -239,7 +241,7 @@ export interface PrivacyReport {
   bytes: number;
   /** False when macOS did not give the key: copies are only kept until the app quits. */
   saved: boolean;
-  tallies: { what: "since" | "private" | "password" | "ignored" | "cleared" | "licence" | "titles"; n: number; lastAt: number }[];
+  tallies: { what: "since" | "private" | "password" | "ignored" | "cleared" | "refused" | "licence" | "titles"; n: number; lastAt: number }[];
 }
 
 export interface Counts {
@@ -301,6 +303,7 @@ export interface DragPayload {
 export interface FullView {
   text?: string;
   image?: string;
+  files: Item["files"];
 }
 
 export interface RunningApp {

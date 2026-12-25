@@ -10,7 +10,7 @@ use notchboard_core::sensitive::SensitiveKind;
 use notchboard_core::settings::{SensitiveMode, Settings};
 use notchboard_core::store::{hash_content, Meta, NewItem};
 use notchboard_core::text;
-use notchboard_core::types::{ConfirmPayload, ImageInfo, Kind, RawClip};
+use notchboard_core::types::{ConfirmKind, ConfirmPayload, ImageInfo, Kind, RawClip};
 use notchboard_core::{now_ms, urlclean};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -72,15 +72,21 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
         Decision::Item(c) => {
             state.shelf.copied();
             let mut waiting = None;
+            let mut private = false;
             if s.history.enabled {
                 if let Some(item) = build_item(&c, &cap, &s) {
                     let link = c.kind == Kind::Link;
                     let id = store_item(app, &s, item, link && s.history.fetch_link_titles);
+                    private = id.as_ref().and_then(|id| state.store().get(id).ok().flatten()).is_some_and(|i| i.sensitive);
                     waiting = id.and_then(|id| crate::queue::collect(app, &id));
                 }
             }
             if s.confirm.enabled {
                 let mut p = confirm::for_item(&c, &s, cap.raw.source_name.as_deref(), cap.raw.source_bundle.as_deref());
+                if private {
+                    // The user made this very card private before.
+                    p = confirm::simple(ConfirmKind::Sensitive, "Private card copied", None);
+                }
                 if let Some(n) = waiting {
                     p.label = format!("Added · {n} to paste");
                 }
@@ -231,12 +237,16 @@ pub fn store_item(app: &AppHandle, s: &Settings, item: NewItem, fetch_title: boo
     }
 }
 
-pub fn emit_confirm(app: &AppHandle, s: &Settings, p: ConfirmPayload) {
+pub fn emit_confirm(app: &AppHandle, s: &Settings, mut p: ConfirmPayload) {
     let state = app.state::<AppState>();
-    if s.state.hidden && p.kind != notchboard_core::types::ConfirmKind::Warning {
+    if crate::lock::is_locked(&state) && !matches!(p.kind, ConfirmKind::Sensitive | ConfirmKind::Cleared | ConfirmKind::Warning) {
+        p.preview = None;
+        p.hex = None;
+    }
+    if s.state.hidden && p.kind != ConfirmKind::Warning {
         return;
     }
-    let extra = if p.kind == notchboard_core::types::ConfirmKind::Sensitive { 1000 } else { 0 };
+    let extra = if p.kind == ConfirmKind::Sensitive { 1000 } else { 0 };
     state.shelf.confirm_shown(s.confirm.duration_ms as u64 + extra);
     let _ = app.emit("clip:confirm", &p);
     let sound = if s.general.sounds {
@@ -272,7 +282,7 @@ pub fn write_item(app: &AppHandle, id: &str, plain: bool) -> Result<bool, String
     let plain = plain || (state.is_pro() && s.history.plain_text_default);
     let full = state.store().get_full(id).map_err(|e| e.to_string())?;
     let Some(full) = full else { return Ok(false) };
-    crate::lock::check(&state, full.item.sensitive)?;
+    crate::lock::check_item(&state, &full.item)?;
     let w = match full.item.kind {
         Kind::Image => ClipWrite::Image { png: full.image_png.ok_or("image file missing")? },
         Kind::File => ClipWrite::Files { paths: full.item.files.iter().filter(|f| f.exists).map(|f| f.path.clone()).collect() },
