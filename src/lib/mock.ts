@@ -4,7 +4,7 @@ import type { Collection, ConfirmPayload, Item, LicenseStatus, ListQuery, Settin
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
-  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, language: "system", autoCheckUpdates: true },
+  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, language: "system", appearance: "system", autoCheckUpdates: true },
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, hideInFullscreen: true,
     externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#0A84FF", animation: "spring", layout: "row",

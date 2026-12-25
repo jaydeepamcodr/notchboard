@@ -66,6 +66,11 @@ pub fn apply(app: &AppHandle) {
     let state = app.state::<AppState>();
     let s = state.settings();
 
+    app.set_theme(match s.general.appearance.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
     if let Some(w) = app.get_webview_window("notch") {
         let _ = w.set_content_protected(s.privacy.hide_from_capture);
         if s.notch.enabled && !state.is_hidden() {

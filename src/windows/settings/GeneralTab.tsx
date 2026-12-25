@@ -1,9 +1,22 @@
-import { Section, Select, SwitchRow, Row } from "./controls";
+import { Section, Segmented, Select, SwitchRow, Row } from "./controls";
 import type { TabProps } from "./types";
 
 export default function GeneralTab({ s, update }: TabProps) {
   return (
     <>
+      <Section title="Appearance">
+        <Row label="Mode" hint="System follows your Mac's light or dark setting.">
+          <Segmented
+            value={s.general.appearance}
+            options={[
+              { value: "system", label: "System" },
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+            ]}
+            onChange={(v) => update((d) => void (d.general.appearance = v))}
+          />
+        </Row>
+      </Section>
       <Section title="Startup">
         <SwitchRow label="Launch at login" checked={s.general.launchAtLogin} onChange={(v) => update((d) => void (d.general.launchAtLogin = v))} />
         <SwitchRow

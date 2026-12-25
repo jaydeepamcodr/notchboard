@@ -235,7 +235,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   `lib/events.ts` (typed listeners), `lib/bus.ts` (in-page event bus for the mock + settings tab jumps),
   `lib/mock.ts` (in-memory backend + `DEFAULT_SETTINGS`, used by browser preview and Shortcuts "Reset"),
   `lib/hooks.ts` (`useSettings`, `useLicense`, `useTick`), `lib/format.ts` (ages, bytes, shortcut labels, accelerator from key event),
-  `lib/tauri.ts` (`isTauri`). `components/icons.tsx`. `styles/globals.css` (Tailwind 4, dark-mode variant = system).
+  `lib/tauri.ts` (`isTauri`), `lib/appearance.ts` (light/dark: sets the `dark` class on `<html>`; shelf colours are the variables in `globals.css`). `components/icons.tsx`. `styles/globals.css` (Tailwind 4, dark-mode variant = system).
 - `windows/notch/NotchApp.tsx` — state: settings, licence, geometry, confirmation, shelf (via/count), fullscreen, badge.
   `NotchShape.tsx` — the animated black shape (idle = notch size, confirm = 360×(notch+36), shelf = 600×(notch+280)), themes,
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
@@ -283,7 +283,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 
 | Section | Settings (default) |
 |---|---|
-| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), autoCheckUpdates (true) |
+| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
 | notch | enabled (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#0A84FF", Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true) |

@@ -9,7 +9,7 @@ export function Section({ title, children, note }: { title?: string; children: R
       <div className="divide-y divide-black/[0.06] rounded-xl bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.08)] dark:divide-white/[0.06] dark:bg-white/[0.05]">
         {children}
       </div>
-      {note && <p className="mt-1.5 px-1 text-[11px] text-black/45 dark:text-white/45">{note}</p>}
+      {note && <p className="mt-1.5 px-1 text-[11px] text-black/60 dark:text-white/60">{note}</p>}
     </section>
   );
 }
@@ -31,7 +31,7 @@ export function Row({ label, hint, pro, locked, disabled, children }: RowProps) 
           {label}
           {pro && <ProTag locked={locked} />}
         </div>
-        {hint && <div className="mt-0.5 text-[11px] leading-snug text-black/50 dark:text-white/50">{hint}</div>}
+        {hint && <div className="mt-0.5 text-[11px] leading-snug text-black/60 dark:text-white/60">{hint}</div>}
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
@@ -44,7 +44,7 @@ export function ProTag({ locked }: { locked?: boolean }) {
       type="button"
       onClick={() => locked && openSettingsTab("pro")}
       className={`rounded px-1 text-[9px] leading-[14px] font-bold tracking-wide ${
-        locked ? "bg-[#0A84FF] text-white hover:brightness-110" : "bg-black/[0.07] text-black/50 dark:bg-white/10 dark:text-white/50"
+        locked ? "bg-[#0A84FF] text-white hover:brightness-110" : "bg-black/[0.07] text-black/60 dark:bg-white/10 dark:text-white/60"
       }`}
       title={locked ? "Unlock with Pro" : "Pro feature"}
     >
@@ -109,6 +109,27 @@ export function Select<T extends string | number>({
         </option>
       ))}
     </select>
+  );
+}
+
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" className="flex rounded-lg bg-black/[0.07] p-0.5 dark:bg-white/10">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-md px-3 py-1 text-[12px] transition-colors ${
+            o.value === value ? "bg-white font-medium shadow-sm dark:bg-white/25" : "text-black/65 dark:text-white/65"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -242,7 +263,7 @@ export function ShortcutRecorder({ value, onChange, fallback }: { value: string;
         {recording ? "Type shortcut…" : value ? shortcutLabel(value) : "Not set"}
       </button>
       {value !== fallback && (
-        <button type="button" className="text-[11px] text-black/45 hover:text-black/80 dark:text-white/45" onClick={() => onChange(fallback)}>
+        <button type="button" className="text-[11px] text-black/60 hover:text-black/80 dark:text-white/60" onClick={() => onChange(fallback)}>
           Reset
         </button>
       )}

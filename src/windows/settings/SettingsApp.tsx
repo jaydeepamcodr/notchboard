@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
+import { useAppearance } from "../../lib/appearance";
 import * as bus from "../../lib/bus";
 import { onSettingsTab, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
@@ -34,6 +35,7 @@ function tabFromHash(): TabId {
 export default function SettingsApp() {
   const { settings: s, update } = useSettings();
   const license = useLicense();
+  useAppearance(s?.general.appearance);
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [perms, setPerms] = useState<Permissions | null>(null);
 

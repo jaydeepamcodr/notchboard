@@ -28,6 +28,8 @@ export interface Geometry {
   scale: number;
 }
 
+export type Appearance = "system" | "light" | "dark";
+
 export interface Settings {
   version: number;
   general: {
@@ -36,6 +38,7 @@ export interface Settings {
     sounds: boolean;
     haptics: boolean;
     language: string;
+    appearance: Appearance;
     autoCheckUpdates: boolean;
   };
   notch: {

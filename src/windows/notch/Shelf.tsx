@@ -372,7 +372,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
     >
       {showCapture && (
         <div className="relative flex shrink-0">
-          <Pencil className="absolute top-[9px] left-3 size-3 text-white/50" />
+          <Pencil className="absolute top-[9px] left-3 size-3 text-ink/60" />
           <textarea
             ref={captureRef}
             rows={1}
@@ -385,7 +385,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
               }
             }}
             placeholder={s.capture.prefixes ? "Type a note…  (t task, #tag, ! pin)" : "Type a note…"}
-            className="h-[30px] max-h-[60px] min-h-[30px] w-full shrink-0 resize-none rounded-[10px] bg-white/[0.09] pr-16 pl-8 py-[7px] text-[12px] leading-4 text-white outline-none placeholder:text-white/50 focus:bg-white/[0.12] focus:ring-1 focus:ring-[var(--accent)]"
+            className="h-[30px] max-h-[60px] min-h-[30px] w-full shrink-0 resize-none rounded-[10px] bg-ink/[0.09] pr-16 pl-8 py-[7px] text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.12] focus:ring-1 focus:ring-[var(--accent)]"
             style={{ fieldSizing: "content" } as React.CSSProperties}
           />
           {capture.trim() && <Hint keys={"↩\u{FE0E}"} label="Save" className="absolute top-[7px] right-3" />}
@@ -395,8 +395,8 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
       {s.history.enabled && (
         <div className="flex shrink-0 items-center gap-1 text-[11px]">
           {searchOpen ? (
-            <div className="flex flex-1 items-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 py-[3px]">
-              <Search className="size-3 text-white/50" />
+            <div className="flex flex-1 items-center gap-1.5 rounded-full bg-ink/[0.09] px-2.5 py-[3px]">
+              <Search className="size-3 text-ink/60" />
               <input
                 ref={searchRef}
                 value={query}
@@ -412,7 +412,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
                   }
                 }}
                 placeholder="Search history"
-                className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/50"
+                className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink/60"
               />
             </div>
           ) : (
@@ -433,7 +433,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
           )}
           <button
             title={canSearch ? "Search (⌘F)" : "Search is a Pro feature"}
-            className={`rounded-md p-1 hover:bg-white/10 ${canSearch ? "text-white/60" : "text-white/25"}`}
+            className={`rounded-md p-1 hover:bg-ink/10 ${canSearch ? "text-ink/60" : "text-ink/25"}`}
             onClick={() => {
               if (!canSearch) return handleError("pro_required");
               setSearchOpen((o) => !o);
@@ -458,7 +458,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
                   className="absolute flex flex-col"
                   style={{ top: RING, left: col.start + (col.index === dividerCol ? DIVIDER : 0), gap: GAP, height: rows * cardH + (rows - 1) * GAP }}
                 >
-                  {col.index === dividerCol && <span className="absolute top-2 bottom-2 w-px bg-white/15" style={{ left: -DIVIDER / 2 - 1 }} />}
+                  {col.index === dividerCol && <span className="absolute top-2 bottom-2 w-px bg-ink/15" style={{ left: -DIVIDER / 2 - 1 }} />}
                   {Array.from({ length: rows }, (_, r) => {
                     const idx = col.index * rows + r;
                     const item = items[idx];
@@ -488,9 +488,9 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         )}
       </div>
 
-      <div className="flex h-[18px] shrink-0 items-center gap-2 text-[10px] text-white/55">
+      <div className="flex h-[18px] shrink-0 items-center gap-2 text-[10px] text-ink/60">
         {notice ? (
-          <span className="flex min-w-0 items-center gap-2 text-white/80">
+          <span className="flex min-w-0 items-center gap-2 text-ink/80">
             <span className="truncate">{notice.text}</span>
             {notice.action && (
               <button className="shrink-0 font-semibold text-[var(--accent)] hover:underline" onClick={notice.action.run}>
@@ -499,7 +499,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
             )}
           </span>
         ) : toast ? (
-          <span className="truncate text-white/80">
+          <span className="truncate text-ink/80">
             {toast.label}
             {toast.preview ? ` · ${toast.preview}` : ""}
           </span>
@@ -509,12 +509,12 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
               {items.length} {items.length === 1 ? "item" : "items"}
             </span>
             {!pro && s.history.enabled && (
-              <button className="hover:text-white/80" onClick={() => void api.openSettings("pro")}>
+              <button className="hover:text-ink/80" onClick={() => void api.openSettings("pro")}>
                 · Free keeps {s.history.maxItems} · Unlock Pro
               </button>
             )}
             {needAx && (
-              <button className="text-amber-300 hover:underline" onClick={() => void api.requestAccessibility()}>
+              <button className="text-alert hover:underline" onClick={() => void api.requestAccessibility()}>
                 Allow Accessibility for ⌘1–9
               </button>
             )}
@@ -530,12 +530,12 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
           )}
           <button
             title={s.state.paused ? "Resume recording" : "Pause recording"}
-            className={`rounded p-1 hover:bg-white/10 ${s.state.paused ? "text-amber-300" : ""}`}
+            className={`rounded p-1 hover:bg-ink/10 ${s.state.paused ? "text-alert" : ""}`}
             onClick={() => void api.setPaused(!s.state.paused)}
           >
             {s.state.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
           </button>
-          <button title="Settings (⌘,)" className="rounded p-1 hover:bg-white/10" onClick={() => void api.openSettings()}>
+          <button title="Settings (⌘,)" className="rounded p-1 hover:bg-ink/10" onClick={() => void api.openSettings()}>
             <Gear className="size-3" />
           </button>
         </div>
@@ -563,7 +563,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
     <button
       onClick={onClick}
       className={`shrink-0 rounded-full px-2.5 py-[3px] whitespace-nowrap transition-colors ${
-        active ? "bg-white/[0.18] font-medium text-white" : "text-white/60 hover:bg-white/10 hover:text-white"
+        active ? "bg-ink/[0.18] font-medium text-ink" : "text-ink/60 hover:bg-ink/10 hover:text-ink"
       }`}
     >
       {children}
@@ -573,8 +573,8 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 
 function Hint({ keys, label, className = "" }: { keys: string; label: string; className?: string }) {
   return (
-    <span className={`flex items-center gap-1 text-[10px] leading-4 text-white/55 ${className}`}>
-      <kbd className="rounded bg-white/[0.12] px-1 font-sans text-white/75">{keys}</kbd>
+    <span className={`flex items-center gap-1 text-[10px] leading-4 text-ink/60 ${className}`}>
+      <kbd className="rounded bg-ink/[0.12] px-1 font-sans text-ink/75">{keys}</kbd>
       {label}
     </span>
   );
@@ -582,7 +582,7 @@ function Hint({ keys, label, className = "" }: { keys: string; label: string; cl
 
 function EmptyState({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-white/60">
+    <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-ink/60">
       <span>{text}</span>
       {children}
     </div>

@@ -51,6 +51,7 @@ pub struct General {
     pub sounds: bool,
     pub haptics: bool,
     pub language: String,
+    pub appearance: String,
     pub auto_check_updates: bool,
 }
 
@@ -62,6 +63,7 @@ impl Default for General {
             sounds: false,
             haptics: true,
             language: "system".into(),
+            appearance: "system".into(),
             auto_check_updates: true,
         }
     }
@@ -313,6 +315,9 @@ const DURATIONS_CLEAR: &[u32] = &[10, 30, 60, 120];
 impl Settings {
     /// Keep values in range and reset Pro-only values when there is no licence.
     pub fn clamp(&mut self, pro: bool) {
+        if !matches!(self.general.appearance.as_str(), "system" | "light" | "dark") {
+            self.general.appearance = "system".into();
+        }
         let n = &mut self.notch;
         n.hover_delay_ms = n.hover_delay_ms.clamp(100, 1000);
         n.close_delay_ms = n.close_delay_ms.clamp(100, 2000);
@@ -364,6 +369,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_defaults_and_clamps() {
+        let mut s = Settings::from_json(r#"{"general":{"sounds":true}}"#);
+        assert_eq!(s.general.appearance, "system");
+        s.general.appearance = "light".into();
+        s.clamp(false);
+        assert_eq!(s.general.appearance, "light");
+        s.general.appearance = "pink".into();
+        s.clamp(true);
+        assert_eq!(s.general.appearance, "system");
+    }
 
     #[test]
     fn empty_json_gives_defaults() {

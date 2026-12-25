@@ -13,11 +13,13 @@ const IDLE_RADIUS = 10;
 const OPEN_RADIUS = 18;
 const SHELF_RADIUS = 26;
 const EAR = 10;
+const SHEET_RADIUS = 14;
 
 interface Props {
   geometry: Geometry;
   settings: Settings;
   pro: boolean;
+  dark: boolean;
   shown: Shown | null;
   shelf: ShelfOpen | null;
   badge: number;
@@ -29,6 +31,31 @@ function background(s: Settings, notchH: number): string {
   if (s.notch.theme === "color")
     return `linear-gradient(#000 ${top}px, color-mix(in srgb, ${s.notch.accentColor} 28%, #0b0b0d) 100%)`;
   return `linear-gradient(#000 ${top}px, #0a0a0c 100%)`;
+}
+
+function lightBackground(s: Settings, top: number): string {
+  const sheet =
+    s.notch.theme === "glass"
+      ? "rgba(240,240,244,0.88)"
+      : s.notch.theme === "color"
+        ? `color-mix(in srgb, ${s.notch.accentColor} 18%, #f2f2f5)`
+        : "#ebebef";
+  return `linear-gradient(#000 ${top}px, ${sheet} ${top}px)`;
+}
+
+/** Rounds the top of the light panel where it meets the black strip beside the notch. */
+function SheetCorner({ side }: { side: "left" | "right" }) {
+  return (
+    <span
+      className="absolute top-0"
+      style={{
+        [side]: 0,
+        width: SHEET_RADIUS,
+        height: SHEET_RADIUS,
+        background: `radial-gradient(circle at ${side === "left" ? "100%" : "0"} 100%, transparent ${SHEET_RADIUS - 0.5}px, #000 ${SHEET_RADIUS}px)`,
+      }}
+    />
+  );
 }
 
 /** Concave corner that lets the open panel flow out of the screen edge. */
@@ -47,7 +74,7 @@ function Ear({ side, show }: { side: "left" | "right"; show: boolean }) {
   );
 }
 
-export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf, badge }: Props) {
+export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, badge }: Props) {
   const reduceMotion = useReducedMotion();
   const confirming = shown !== null && !shelf && s.confirm.enabled;
   const topPad = g.hasNotch ? g.notchH : 6;
@@ -76,6 +103,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf
         : { type: "spring", stiffness: 420, damping: 32 };
 
   const idle = !shelf && !confirming;
+  const light = !dark && shelf !== null;
   return (
     <>
       <motion.div
@@ -91,8 +119,8 @@ export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf
           initial={false}
           animate={{ borderBottomLeftRadius: radius, borderBottomRightRadius: radius }}
           style={{
-            background: idle ? "#000" : background(s, g.notchH),
-            boxShadow: idle ? "none" : "0 1px 7px rgba(0,0,0,0.4), inset 0 -0.5px 0 rgba(255,255,255,0.16)",
+            background: idle ? "#000" : light ? lightBackground(s, g.hasNotch ? g.notchH : 0) : background(s, g.notchH),
+            boxShadow: idle ? "none" : `0 1px 7px rgba(0,0,0,0.4), inset 0 -0.5px 0 ${light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.16)"}`,
           }}
           transition={transition}
         >
@@ -103,12 +131,18 @@ export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf
           </AnimatePresence>
           {shelf && (
             <motion.div
-              className="absolute inset-x-0 bottom-0"
+              className="absolute inset-x-0 bottom-0 text-ink"
               style={{ top: topPad }}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.14, delay: 0.05 }}
             >
+              {light && g.hasNotch && (
+                <>
+                  <SheetCorner side="left" />
+                  <SheetCorner side="right" />
+                </>
+              )}
               <Shelf settings={s} pro={pro} via={shelf.via} openCount={shelf.count} toast={shown} />
             </motion.div>
           )}

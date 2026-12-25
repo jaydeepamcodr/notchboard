@@ -42,7 +42,7 @@ export default function AboutTab({ s, update }: TabProps) {
         <img src="/app-icon.png" alt="" className="size-14 rounded-xl" />
         <div>
           <div className="text-[16px] font-semibold">Notchboard</div>
-          <div className="text-[12px] text-black/50 dark:text-white/50">Version {info?.version ?? "…"}</div>
+          <div className="text-[12px] text-black/60 dark:text-white/60">Version {info?.version ?? "…"}</div>
         </div>
       </div>
 

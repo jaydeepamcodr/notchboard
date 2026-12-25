@@ -49,7 +49,7 @@ export default function NotchTab({ s, update, pro }: TabProps) {
             value={n.theme}
             disabled={!pro}
             options={[
-              { value: "dark", label: "Black" },
+              { value: "dark", label: "Solid" },
               { value: "glass", label: "Glass" },
               { value: "color", label: "Tinted" },
             ]}

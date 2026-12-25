@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getGeometry, getItems, shelfClose } from "../../lib/api";
+import { useAppearance } from "../../lib/appearance";
 import * as bus from "../../lib/bus";
 import { onConfirm, onFullscreen, onGeometry, onItemsChanged, onShelfClose, onShelfOpen, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
@@ -19,6 +20,7 @@ const SENSITIVE_EXTRA_MS = 1000;
 export default function NotchApp() {
   const { settings } = useSettings();
   const license = useLicense();
+  const dark = useAppearance(settings?.general.appearance);
   const [geometry, setGeometry] = useState<Geometry>(PREVIEW_NOTCH);
   const [shown, setShown] = useState<Shown | null>(null);
   const [shelf, setShelf] = useState<ShelfOpen | null>(null);
@@ -79,6 +81,7 @@ export default function NotchApp() {
         geometry={geometry}
         settings={settings}
         pro={pro}
+        dark={dark}
         shown={shown}
         shelf={shelf}
         badge={shelf ? 0 : badge}

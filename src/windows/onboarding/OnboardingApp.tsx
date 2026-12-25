@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import * as api from "../../lib/api";
+import { useAppearance } from "../../lib/appearance";
+import { useSettings } from "../../lib/hooks";
 import type { Permissions } from "../../lib/types";
 import { CheckCircle, Clipboard, IconTile, Lock, Pencil, Pointer } from "../../components/icons";
 import { KINDS } from "../notch/kinds";
@@ -9,6 +11,8 @@ import { Toggle } from "../settings/controls";
 const SAMPLE = "Hello from Notchboard 👋";
 
 export default function OnboardingApp() {
+  const { settings } = useSettings();
+  useAppearance(settings?.general.appearance);
   const [step, setStep] = useState(0);
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [tried, setTried] = useState(false);
@@ -65,7 +69,7 @@ export default function OnboardingApp() {
         granted={perms ? perms.clipboard !== "denied" : false}
         onAllow={() => void api.openSystemSettings("clipboard")}
       />
-      <p className="text-[12px] text-black/50 dark:text-white/50">
+      <p className="text-[12px] text-black/60 dark:text-white/60">
         Notes and Reminders permissions are asked only if you choose to send captures there.
       </p>
     </div>,
@@ -84,7 +88,7 @@ export default function OnboardingApp() {
           <IconTile icon={icon} color={color} className="size-7 rounded-[7px]" />
           <div className="flex-1">
             <div className="text-[13px] font-medium">{title}</div>
-            <div className="text-[11px] text-black/50 dark:text-white/50">{text}</div>
+            <div className="text-[11px] text-black/60 dark:text-white/60">{text}</div>
           </div>
           <Toggle checked={choices[k]} onChange={(v) => setChoices((c) => ({ ...c, [k]: v }))} />
         </div>
@@ -127,7 +131,7 @@ export default function OnboardingApp() {
 function Welcome() {
   return (
     <div className="flex flex-col items-center gap-5 text-center">
-      <div className="relative h-[190px] w-[400px] overflow-hidden rounded-t-[18px] border-[6px] border-b-0 border-black bg-[linear-gradient(160deg,#0b3a6f,#2f7fc4_45%,#f3a77a)]">
+      <div className="on-dark relative h-[190px] w-[400px] overflow-hidden rounded-t-[18px] border-[6px] border-b-0 border-black bg-[linear-gradient(160deg,#0b3a6f,#2f7fc4_45%,#f3a77a)]">
         <div className="h-[18px] bg-black/20" />
         <motion.div
           className="absolute top-0 left-1/2 -translate-x-1/2 overflow-hidden bg-black"
@@ -170,7 +174,7 @@ function Perm({ title, text, granted, onAllow }: { title: string; text: string; 
     <div className="flex items-center gap-3 rounded-lg bg-black/[0.04] px-3 py-2.5 dark:bg-white/[0.06]">
       <div className="flex-1">
         <div className="text-[13px] font-medium">{title}</div>
-        <div className="text-[11px] leading-snug text-black/55 dark:text-white/55">{text}</div>
+        <div className="text-[11px] leading-snug text-black/60 dark:text-white/60">{text}</div>
       </div>
       {granted ? (
         <span className="text-[12px] font-medium text-green-600">✓ Allowed</span>

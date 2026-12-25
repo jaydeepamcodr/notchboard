@@ -57,8 +57,8 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
     <button
       key={label}
       disabled={opts.disabled}
-      className={`flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${
-        opts.danger ? "hover:bg-red-500/80" : "hover:bg-[var(--accent)]"
+      className={`group/entry flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${
+        opts.danger ? "hover:bg-red-600 hover:text-white" : "hover:bg-[var(--accent)] hover:text-white"
       }`}
       onMouseEnter={() => setSub(false)}
       onClick={() => {
@@ -67,15 +67,15 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       }}
     >
       {label}
-      {opts.hint && <span className="ml-auto pl-4 text-white/40">{opts.hint}</span>}
+      {opts.hint && <span className="ml-auto pl-4 text-ink/55 group-hover/entry:text-white/80">{opts.hint}</span>}
     </button>
   );
-  const sep = (k: string) => <div key={k} className="my-0.5 h-px bg-white/10" />;
+  const sep = (k: string) => <div key={k} className="my-0.5 h-px bg-ink/10" />;
 
   return (
     <div
       ref={ref}
-      className="absolute z-50 min-w-[180px] rounded-lg border border-white/10 bg-[#232326]/95 p-1 text-[12px] text-white shadow-2xl"
+      className="absolute z-50 min-w-[180px] rounded-lg border border-ink/10 bg-(--popover) p-1 text-[12px] text-ink shadow-2xl"
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -87,14 +87,14 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
       {collections && (
         <div className="relative" onMouseEnter={() => setSub(true)}>
-          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] disabled:opacity-40">
+          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] hover:text-white disabled:opacity-40">
             Add to Collection {pro ? "" : "(Pro)"}
-            <span className="ml-auto pl-4 text-white/40">▸</span>
+            <span className="ml-auto pl-4 text-ink/55">▸</span>
           </button>
           {sub && pro && (
-            <div className={`absolute top-0 ${pos.x > 300 ? "right-full mr-1" : "left-full ml-1"} min-w-[150px] rounded-lg border border-white/10 bg-[#232326] p-1 shadow-2xl`}>
+            <div className={`absolute top-0 ${pos.x > 300 ? "right-full mr-1" : "left-full ml-1"} min-w-[150px] rounded-lg border border-ink/10 bg-(--popover) p-1 shadow-2xl`}>
               {item.collectionId && entry("Remove from collection", { collection: null })}
-              {collections.length === 0 && <div className="px-2 py-1 text-white/40">No collections yet</div>}
+              {collections.length === 0 && <div className="px-2 py-1 text-ink/55">No collections yet</div>}
               {collections.map((c) => entry(`${c.emoji ?? ""} ${c.name}`.trim(), { collection: c.id }, { disabled: c.id === item.collectionId }))}
             </div>
           )}
