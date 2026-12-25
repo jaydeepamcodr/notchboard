@@ -86,6 +86,7 @@ pub struct Notch {
     pub animation: String,
     pub layout: String,
     pub keep_open: bool,
+    pub pockets: bool,
 }
 
 impl Default for Notch {
@@ -105,6 +106,7 @@ impl Default for Notch {
             animation: "spring".into(),
             layout: "grid".into(),
             keep_open: true,
+            pockets: true,
         }
     }
 }

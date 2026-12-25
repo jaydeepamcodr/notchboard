@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { flushSync } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as api from "../../lib/api";
-import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, onShelfClose, subscribeAll } from "../../lib/events";
+import { onCardDrop, onCardOver, onCollectionsChanged, onDropHover, onItemsChanged, onQueue, onShelfClose, subscribeAll } from "../../lib/events";
 import { colorFormats, dayGroup, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
 import type { Collection, Counts, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
@@ -16,6 +16,7 @@ import NotesView from "./NotesView";
 import PastePermission from "./PastePermission";
 import LatestFiles from "./LatestFiles";
 import MoreMenu, { type MoreEntry } from "./MoreMenu";
+import Pockets, { POCKET_KEYS, type Target } from "./Pockets";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
@@ -70,6 +71,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [keepOpen, setKeepOpen] = useState(false);
   const [editing, setEditing] = useState<Item | null>(null);
   const [tipAt, setTipAt] = useState(-1);
+  const [lifted, setLifted] = useState<{ item: Item; x: number; y: number; over: string | null; caught?: boolean } | null>(null);
+  const [spilled, setSpilled] = useState("");
+  const [switched, setSwitched] = useState(false);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [capture, setCapture] = useState("");
@@ -99,11 +103,12 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const captureRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const spilledRef = useRef("all|");
   const noticeTimer = useRef<number | undefined>(undefined);
 
   const grid = s.notch.layout === "grid";
   const rows = grid ? 2 : 1;
-  const cardW = grid ? GRID_W : CARD_W;
+  const cardW = grid ? (s.notch.pockets ? 130 : GRID_W) : CARD_W;
   const cardH = Math.max(56, Math.floor((areaH - RING * 2 - (rows - 1) * GAP) / rows));
   const area = useRef<HTMLDivElement>(null);
 
@@ -118,7 +123,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     if (!loaded) return;
     const t = window.setTimeout(() => setOpening(false), 600);
     return () => window.clearTimeout(t);
-  }, [loaded]);
+  }, [loaded, spilled]);
   // The notepad also stays available when clipboard history is off.
   const notesView = s.capture.enabled && ((filter === "notes" && !collectionId) || !s.history.enabled);
   const repliesView = !notesView && s.history.replies && filter === "replies" && !collectionId;
@@ -159,6 +164,15 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     const named = (i: Item) => i.kind === "reply" && !!i.meta.title?.toLowerCase().includes(q!.toLowerCase());
     setItems(everywhere ? [...list.filter(named), ...list.filter((i) => !named(i))] : list);
     setLoaded(true);
+    if (!q) {
+      const now = `${filter}|${collectionId ?? ""}`;
+      if (spilledRef.current !== now) {
+        setOpening(true);
+        setSwitched(true);
+      }
+      spilledRef.current = now;
+      setSpilled(now);
+    }
   }, [filter, query, collectionId, source, canSearch, canCollections, s.history.enabled, s.history.replies, s.capture.enabled]);
 
   useEffect(() => {
@@ -222,6 +236,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     { text: "Paste several in a row: ⋯ → Keep open", on: s.notch.keepOpen },
     { text: "Press Space to look at a card up close", on: true },
     { text: "Drag files to the notch to keep them", on: s.notch.dropIn },
+    { text: "Drop a card on a pocket to pin or save it", on: s.notch.pockets },
+    { text: "Rest on a pocket to paste straight from it", on: s.notch.pockets },
   ];
   // One tip each time the shelf opens. It counts once it has been on screen for a moment.
   useEffect(() => {
@@ -392,11 +408,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         } else if (a === "delete") await remove(item);
         else if ("fix" in a) await api.fixText(item.id, a.fix);
         else await api.setCollection(item.id, a.collection);
+        return true;
       } catch (e) {
         if (api.errorText(e) === "no_accessibility" && !askedToPaste) {
           askedToPaste = true;
           setAskPaste({ item });
         } else handleError(e);
+        return false;
       }
     },
     [handleError, remove, say, togglePick, pro, s.history.editBeforePaste],
@@ -531,7 +549,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     if (e.key === "Tab") {
       e.preventDefault();
       if (document.activeElement === captureRef.current) root.current?.focus();
-      else if (s.capture.enabled && s.capture.inShelf) captureRef.current?.focus();
+      else if (s.notch.pockets) root.current?.querySelector<HTMLElement>("nav [aria-current]")?.focus();
+      else if (showCapture) captureRef.current?.focus();
       return;
     }
     if (e.metaKey && e.key.toLowerCase() === "f") {
@@ -650,6 +669,49 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setPadFocus((n) => n + 1);
   }
 
+  /** What a lifted card can become; the pockets show these while it is held. */
+  function targetsFor(item: Item): Target[] {
+    const text = !item.sensitive && !["image", "file"].includes(item.kind);
+    const isNote = item.kind === "note" || item.kind === "task";
+    return [
+      ...(s.history.pinsEnabled && item.kind !== "reply" ? [{ key: "pin", label: item.pinned ? "Unpin" : "Pin it", icon: <PinLine className="size-3.5" /> }] : []),
+      ...(text && !isNote && s.capture.enabled
+        ? [
+            { key: "toNote", label: "Note", icon: <Pencil className="size-3.5" /> },
+            { key: "toTask", label: "Task", icon: <TaskCheck className="size-3.5" /> },
+          ]
+        : []),
+      ...(text && item.kind !== "reply" && s.history.replies ? [{ key: "toReply", label: "Reply", icon: <Bubble className="size-3.5" /> }] : []),
+      ...(canCollections ? collections : []).slice(0, 2).map((c) => ({ key: `in:${c.id}`, label: c.name, icon: c.emoji ? <span>{c.emoji}</span> : <Folder className="size-3.5" /> })),
+    ];
+  }
+
+  /** The pocket at a point of the window. */
+  const pocketAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-pocket]")?.dataset.pocket ?? null;
+
+  function carry(at: { x: number; y: number } | null) {
+    setLifted((l) => (!l || l.caught ? l : at ? { ...l, ...at, over: pocketAt(at.x, at.y) } : { ...l, over: null }));
+  }
+
+  function land(at: { x: number; y: number }) {
+    const item = lifted?.item;
+    const over = pocketAt(at.x, at.y);
+    if (!item || !over) return setLifted(null);
+    setLifted({ item, ...at, over, caught: true });
+    window.setTimeout(() => setLifted(null), animated ? 380 : 0);
+    const collection = over.startsWith("in:") ? collections.find((c) => c.id === over.slice(3)) : undefined;
+    void act(item, collection ? { collection: collection.id } : (over as MenuAction)).then((ok) => {
+      if (!ok) return;
+      if (collection) say(`Added to ${collection.name}.`);
+      else if (over === "pin") say(item.pinned ? "Unpinned." : "Pinned.");
+    });
+  }
+  const held = useRef({ carry, land });
+  held.current = { carry, land };
+
+  // In the Mac app macOS runs the drag, so the card can also be taken out to another app.
+  useEffect(() => subscribeAll([onCardOver((at) => held.current.carry(at)), onCardDrop((at) => held.current.land(at))]), []);
+
   function openMenu(item: Item, e: ReactMouseEvent) {
     const r = root.current!.getBoundingClientRect();
     setMenu({ item, x: e.clientX - r.left, y: e.clientY - r.top });
@@ -668,7 +730,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       if (!s.history.enabled) return false;
       if (id === "replies") return s.history.replies;
       if (id === "pinned") return s.history.pinsEnabled && (!!counts?.pinned || filter === id);
-      return id === "all" || !!counts?.[id as "link"] || filter === id;
+      return id === "all" || (s.notch.pockets && POCKET_KEYS.includes(id)) || !!counts?.[id as "link"] || filter === id;
     }).map(({ id, label, Icon, gap }) => ({
       key: id as string,
       label,
@@ -682,7 +744,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     ...(canCollections && s.history.enabled ? collections : []).map((c, i) => ({
       key: c.id,
       label: c.name,
-      icon: c.emoji ? <span className="w-3.5 text-center text-[11px] leading-none">{c.emoji}</span> : <Folder className="size-3.5" />,
+      icon: c.emoji ? <span className="flex size-3.5 items-center justify-center text-[11px] leading-none">{c.emoji}</span> : <Folder className="size-3.5" />,
       gap: i === 0,
       count: undefined,
       title: c.name,
@@ -690,7 +752,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       go: () => show("all", c.id),
     })),
   ];
-  const showCapture = s.capture.enabled && s.capture.inShelf;
+  const showCapture = s.capture.enabled && s.capture.inShelf && !s.notch.pockets;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
   const tip = !padView && !searchOpen && items.length > 1 ? tips[tipAt]?.text : undefined;
@@ -744,7 +806,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     on: s.state.paused,
     run: () => void api.setPaused(!s.state.paused),
   };
+  const pockets = places.filter((p) => POCKET_KEYS.includes(p.key) || p.on);
   const more: MoreEntry[] = [
+    ...(s.notch.pockets ? places.filter((p) => !pockets.includes(p)).map((p) => ({ label: p.label, icon: p.icon, keys: p.count ? String(p.count) : undefined, run: p.go })) : []),
     ...(s.notch.keepOpen ? [{ ...keep, hint: keepOpen ? undefined : "Paste several things in a row" }] : []),
     ...(s.history.queue && s.history.enabled ? [{ ...order, pro: !pro, hint: queueOn ? undefined : `Copy several things, then press ${nextKey}` }] : []),
     { ...pause, keys: shortcutLabel(s.shortcuts.pause) },
@@ -820,7 +884,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       )}
 
       <div className="flex min-h-0 flex-1 gap-3">
-        {places.length > 1 && (
+        {places.length > 1 && !s.notch.pockets && (
           <nav aria-label="Show" className="no-scrollbar -ml-1.5 flex w-[112px] shrink-0 flex-col gap-px overflow-y-auto">
             {places.map(({ key, ...p }) => (
               <SideItem key={key} {...p} />
@@ -892,6 +956,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
               <RepliesView items={items} searching={searchOpen} editId={editId} onEditStarted={endEditRequest} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
             ) : empty ?? (
               <div
+                key={s.notch.pockets ? spilled : undefined}
                 ref={scrollRef}
                 role="listbox"
                 className="no-scrollbar h-full overflow-x-auto overflow-y-hidden"
@@ -943,6 +1008,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                             onQuick={(a) => void act(item, a)}
                             onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
                             onError={handleError}
+                            onLift={s.notch.pockets && !item.sensitive ? (e) => setLifted({ item, x: e.clientX, y: e.clientY, over: null }) : undefined}
+                            onLand={() => window.setTimeout(() => setLifted((l) => (l?.caught ? l : null)), 250)}
+                            fromPocket={s.notch.pockets && switched}
                           />
                         );
                       })}
@@ -977,7 +1045,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             </AnimatePresence>
           </div>
 
-          <div className={`min-h-7 shrink-0 items-end gap-4 ${padView ? "hidden" : "flex"}`}>
+          <div className={`shrink-0 items-end gap-4 ${s.notch.pockets ? "" : "min-h-7"} ${padView || (s.notch.pockets && (!!empty || !(picks.length || queueOn || needAx || tip))) ? "hidden" : "flex"}`}>
             {showCapture && (picks.length === 0 || capture.trim() !== "") && (
               <div className="relative flex min-w-0 flex-1">
                 <button
@@ -1020,7 +1088,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
               </div>
             )}
             {!capFocus && !empty && (picks.length > 0 || queueOn || needAx || tip) && (
-              <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
+              <span className={`ml-auto flex shrink-0 items-center gap-3 ${s.notch.pockets && !picks.length && !queueOn && !needAx ? "h-5" : "h-7"}`}>
                 {picks.length > 0 ? (
                   <motion.span className="flex items-center gap-1.5" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
                     <button className="btn btn-quiet" onClick={() => setPicks([])}>
@@ -1077,6 +1145,19 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           </div>
         </div>
       </div>
+
+      {s.notch.pockets && places.length > 1 && <Pockets pockets={pockets} targets={lifted ? targetsFor(lifted.item) : null} over={lifted?.over ?? null} caught={lifted?.caught ? lifted.over : null} animated={animated} accent={s.notch.accentColor} onUse={activate} onLeave={() => root.current?.focus()} />}
+      {lifted?.caught && (
+        <motion.div
+          className="pointer-events-none absolute z-50 h-[58px] w-[110px] rounded-[9px] bg-(--popover) bg-cover px-2 py-1.5 text-[11px] leading-[15px] font-semibold wrap-anywhere text-ink shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+          style={{ left: lifted.x - (root.current?.getBoundingClientRect().left ?? 0) - 55, top: lifted.y - (root.current?.getBoundingClientRect().top ?? 0) - 50, backgroundImage: lifted.item.thumb ? `url("${lifted.item.thumb}")` : undefined }}
+          initial={{ scale: 0.8, rotate: 0 }}
+          animate={{ scale: 0.15, y: 36, opacity: 0, rotate: 0 }}
+          transition={{ duration: 0.24, ease: "easeIn" }}
+        >
+          {lifted.item.sensitive || lifted.item.thumb ? null : <span className="line-clamp-3">{lifted.item.meta.title ?? lifted.item.preview}</span>}
+        </motion.div>
+      )}
 
       <AnimatePresence>
         {dropping && (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
 import { onShortcutErrors, subscribeAll } from "../../lib/events";
-import { DEFAULT_SETTINGS } from "../../lib/mock";
+import { DEFAULT_SETTINGS } from "../../lib/defaults";
 import type { Settings } from "../../lib/types";
 import { Row, Section, ShortcutRecorder } from "./controls";
 import type { TabProps } from "./types";

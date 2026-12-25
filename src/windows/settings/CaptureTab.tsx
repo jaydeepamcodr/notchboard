@@ -85,7 +85,7 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
 
       <Advanced>
         <Section>
-          <SwitchRow label="Show the quick note field under your cards" checked={c.inShelf} disabled={off} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
+          <SwitchRow label="Show the quick note field under your cards" hint={s.notch.pockets ? "With pockets on, notes have their own pocket instead." : undefined} checked={c.inShelf} disabled={off || s.notch.pockets} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
           <SwitchRow
             label="Open the notepad with a shortcut"
             hint={`Currently ${shortcutLabel(s.shortcuts.capture)}. Change it in Shortcuts.`}

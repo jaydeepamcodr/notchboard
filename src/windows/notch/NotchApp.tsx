@@ -90,7 +90,7 @@ export default function NotchApp() {
         reminder={reminder}
         badge={shelf ? 0 : badge}
       />
-      {!isTauri && (
+      {import.meta.env.DEV && !isTauri && (
         <PreviewControls
           geometry={geometry}
           setGeometry={setGeometry}

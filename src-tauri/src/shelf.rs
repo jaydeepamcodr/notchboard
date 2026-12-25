@@ -149,11 +149,27 @@ pub fn on_blur(app: &AppHandle) {
     }
 }
 
+/// Where one of our own cards is held over the shelf, in window points.
+#[derive(Serialize, Clone)]
+struct CardAt {
+    x: f64,
+    y: f64,
+}
+
 /// Something is being dragged over, or was dropped on, the open shelf.
 pub fn on_drag(app: &AppHandle, event: &DragDropEvent) {
     let state = app.state::<AppState>();
     let s = state.settings();
-    if !s.notch.drop_in || state.shelf.own_drag.load(Ordering::Relaxed) {
+    if state.shelf.own_drag.load(Ordering::Relaxed) {
+        // macOS reports points here, although the type says physical pixels.
+        let _ = match event {
+            DragDropEvent::Enter { position: p, .. } | DragDropEvent::Over { position: p } => app.emit("card:over", Some(CardAt { x: p.x, y: p.y })),
+            DragDropEvent::Drop { position: p, .. } => app.emit("card:drop", CardAt { x: p.x, y: p.y }),
+            _ => app.emit("card:over", None::<CardAt>),
+        };
+        return;
+    }
+    if !s.notch.drop_in {
         return;
     }
     match event {

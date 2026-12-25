@@ -384,7 +384,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
         </motion.section>
       </AnimatePresence>
 
-      <section aria-label="Saved notes" className="flex min-w-0 flex-1 flex-col">
+      <section aria-label="Saved notes" className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="seg seg-soft mb-1 shrink-0 self-start">
           {(
             [

@@ -18,6 +18,9 @@ export const onShelfClose = (cb: () => void) => sub("shelf:close", cb);
 export const onReminder = (cb: (r: Reminder | null) => void) => sub("reminder:changed", cb);
 export const onQueue = (cb: (q: QueueState) => void) => sub("queue:changed", cb);
 export const onDropHover = (cb: (over: boolean) => void) => sub("drop:hover", cb);
+/** One of our own cards is being dragged over the shelf (null = it left). */
+export const onCardOver = (cb: (at: { x: number; y: number } | null) => void) => sub("card:over", cb);
+export const onCardDrop = (cb: (at: { x: number; y: number }) => void) => sub("card:drop", cb);
 export const onFullscreen = (cb: (hidden: boolean) => void) => sub("fullscreen:changed", cb);
 export const onLicense = (cb: (s: LicenseStatus) => void) => sub("license:changed", cb);
 export const onSettingsTab = (cb: (tab: string) => void) => sub("settings:tab", cb);

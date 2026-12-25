@@ -156,7 +156,7 @@ export default function RepliesView({ items, searching, editId, onEditStarted, o
         </div>
       </section>
 
-      <section aria-label="Saved replies" className="flex min-w-0 flex-1 flex-col">
+      <section aria-label="Saved replies" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {replies.length === 0 ? (
           <div className="flex flex-1 items-center gap-3 text-[12px] leading-4 text-ink/75">
             <Logo outline className="size-12 shrink-0 text-[var(--accent)]" />

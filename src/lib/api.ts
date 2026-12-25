@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { mockInvoke } from "./mock";
 import { isTauri } from "./tauri";
 import type {
   Counts,
@@ -9,7 +8,9 @@ import type {
 } from "./types";
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return isTauri ? invoke<T>(cmd, args) : mockInvoke<T>(cmd, args);
+  // The sample data is only for the browser preview; release builds leave it out.
+  if (import.meta.env.DEV && !isTauri) return import("./mock").then((m) => m.mockInvoke<T>(cmd, args));
+  return invoke<T>(cmd, args);
 }
 
 /** Commands reject with a plain string; normalise to a message. */

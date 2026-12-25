@@ -55,6 +55,7 @@ export interface Settings {
     animation: "spring" | "fade" | "minimal";
     layout: "row" | "grid";
     keepOpen: boolean;
+    pockets: boolean;
   };
   confirm: {
     enabled: boolean;

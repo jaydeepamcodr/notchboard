@@ -17,6 +17,7 @@ export default function NotchTab({ s, update, pro }: TabProps) {
       </Section>
 
       <Section title="Look" note={pro ? undefined : "Themes and accent colours are part of Pro."}>
+        <SwitchRow label="Pockets" hint="Links, images, notes and replies each get a pocket under your cards. Turn off for a list at the side." checked={n.pockets} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.pockets = v))} />
         <Row label="Cards">
           <Select
             value={n.layout}

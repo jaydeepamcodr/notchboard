@@ -37,11 +37,16 @@ interface Props {
   /** Show everything copied from the same app; not passed when that is on already. */
   onSource?: () => void;
   onError: (msg: string) => void;
+  /** The card is picked up: the pockets become places to drop it. */
+  onLift?: (e: ReactMouseEvent) => void;
+  onLand?: () => void;
+  /** Come up out of the pocket below, in place of dropping in from the notch. */
+  fromPocket?: boolean;
 }
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, quiet, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError }: Props) {
+function Card({ item, selected, quiet, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError, onLift, onLand, fromPocket }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -66,13 +71,14 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
       const p = await prepareDrag(item.id);
       if (!isTauri) throw "Drag-out works only in the Mac app";
       if (p.paths.length > 0) {
-        await startDrag({ item: p.paths, icon: p.icon });
+        await startDrag({ item: p.paths, icon: p.icon }, onLand);
       } else if (p.text) {
         const types = item.kind === "link" ? ["public.url", "public.utf8-plain-text"] : ["public.utf8-plain-text"];
-        await startDrag({ item: { data: p.text, types }, icon: p.icon });
+        await startDrag({ item: { data: p.text, types }, icon: p.icon }, onLand);
       }
     } catch (e) {
       onError(errorText(e));
+      onLand?.();
     } finally {
       dragging.current = false;
       await shelfSetInteractive(false);
@@ -90,6 +96,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
     if (!d || dragging.current || missing || (item.sensitive && !revealed)) return;
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > DRAG_THRESHOLD) {
       down.current = null;
+      onLift?.(e);
       void beginDrag();
     }
   }
@@ -115,7 +122,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
   const readable = imageText && !missing && (item.kind === "image" || isImageFile(item));
   const openable = canOpen(item);
   const fresh = Date.now() - item.createdAt < 1500;
-  const enter = dealDelay !== null ? { opacity: 0, y: -26, rotate: -2 } : animated && fresh ? { opacity: 0, y: -30, scale: 0.85 } : false;
+  const enter = dealDelay !== null && fromPocket ? { opacity: 0, y: 70, scale: 0.6, rotate: 5 } : dealDelay !== null ? { opacity: 0, y: -26, rotate: -2 } : animated && fresh ? { opacity: 0, y: -30, scale: 0.85 } : false;
 
   return (
     <motion.div
@@ -154,7 +161,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
           <span className={`absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(0,0,0,0.75)_60%)] ${item.kind === "file" ? (compact ? "h-16" : "h-24") : "h-12"}`} />
         </>
       )}
-      <Body item={item} thumb={missing ? null : thumb} revealed={revealed} compact={compact} onToggleTask={onToggleTask} />
+      <Body item={item} thumb={missing ? null : thumb} revealed={revealed} compact={compact} height={height} onToggleTask={onToggleTask} />
       <div
         className={`relative ${picture && item.kind === "file" ? "" : "mt-auto"} flex items-center gap-1.5 pt-1.5 text-[10px] leading-3 ${paper || swatch || picture ? "opacity-85" : "opacity-65"}`}
         style={swatch ? { color: onColor(swatch) } : undefined}
@@ -265,7 +272,7 @@ function textSize(text: string, compact: boolean): { className: string; lines: n
   return { className: "text-[12px] leading-4", lines: 8 };
 }
 
-function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; thumb: FileThumb | null; revealed: string | null; compact: boolean; onToggleTask: () => void }) {
+function Body({ item, thumb, revealed, compact, height, onToggleTask }: { item: Item; thumb: FileThumb | null; revealed: string | null; compact: boolean; height: number; onToggleTask: () => void }) {
   if (item.sensitive) {
     const left = item.expiresAt ? Math.max(0, Math.ceil((item.expiresAt - Date.now()) / 1000)) : null;
     return (
@@ -281,7 +288,7 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
         )}
         <span className="flex gap-1.5 text-[11px] leading-[15px] text-ink/70">
           <LockLine className="mt-px size-3 shrink-0" />
-          {revealed !== null ? "Hides in 5s" : left !== null ? `Click to reveal. Gone in ${left}s` : "Click to reveal"}
+          {revealed !== null ? "Hides in 5s" : left !== null ? compact && height < 90 ? `Gone in ${left}s` : `Click to reveal. Gone in ${left}s` : "Click to reveal"}
         </span>
       </div>
     );
@@ -359,7 +366,7 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
     }
     case "code":
       return (
-        <pre style={clampLines(compact ? 4 : 11)} className="m-0 font-mono text-[10px] leading-[14px] whitespace-pre">
+        <pre style={clampLines(compact ? Math.floor((height - 38) / 14) : 11)} className="m-0 font-mono text-[10px] leading-[14px] whitespace-pre">
           {item.snippet}
         </pre>
       );
@@ -385,7 +392,7 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
       const text = item.snippet || item.preview;
       const size = textSize(text, compact);
       return (
-        <span style={clampLines(size.lines)} className={`wrap-anywhere whitespace-pre-line ${size.className}`}>
+        <span style={clampLines(compact && size.lines > 3 ? Math.floor((height - 38) / 16) : size.lines)} className={`wrap-anywhere whitespace-pre-line ${size.className}`}>
           {text}
         </span>
       );
