@@ -58,6 +58,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     if !pro {
         menu.append(&MenuItem::with_id(app, "pro", "Unlock Pro…", true, None::<&str>)?)?;
     }
+    if state.store().can_undo_clear() {
+        menu.insert(&MenuItem::with_id(app, "undo-clear", "Undo Clear History", true, None::<&str>)?, 7)?;
+    }
     menu.append(&sep()?)?;
     menu.append(&quit)?;
     Ok(menu)
@@ -77,6 +80,9 @@ fn on_menu(app: &AppHandle, id: &str) {
         "capture" => shelf::open(app, Via::Capture),
         "pause" => toggle_pause(app),
         "clear" => confirm_clear(app),
+        "undo-clear" => {
+            let _ = crate::commands::undo_clear(app.clone(), app.state());
+        }
         "settings" => crate::windows::open_settings(app, None),
         "pro" => crate::windows::open_settings(app, Some("pro")),
         "quit" => app.exit(0),
@@ -100,15 +106,13 @@ pub fn toggle_pause(app: &AppHandle) {
 fn confirm_clear(app: &AppHandle) {
     let handle = app.clone();
     app.dialog()
-        .message("Delete everything in your clipboard history? Pinned items are kept.")
+        .message("Delete everything in your clipboard history? Pinned items are kept. You can undo this for a minute.")
         .title("Clear History")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Clear".into(), "Cancel".into()))
         .show(move |ok| {
             if ok {
-                let _ = handle.state::<AppState>().store().clear(true);
-                let _ = handle.emit("items:changed", ());
-                refresh(&handle);
+                let _ = crate::commands::clear(&handle, true);
             }
         });
 }

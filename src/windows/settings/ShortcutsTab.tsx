@@ -23,6 +23,7 @@ const shelfKeys = (pastes: boolean): [string, string][] => [
   ["⌘1–9", "Paste item 1–9 (Pro)"],
   ["Space", "Preview"],
   ["⌘[ / ⌘]", "Previous or next in the side list"],
+  ["⌘E", "Edit, then paste"],
   ["⌘O", "Open the link, image or file"],
   ["⌘P", "Pin or unpin"],
   ["⌘Z", "Undo a delete"],

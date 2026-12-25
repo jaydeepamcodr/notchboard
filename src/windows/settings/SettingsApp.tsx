@@ -39,6 +39,7 @@ export default function SettingsApp() {
   useAppearance(s?.general.appearance);
   const [tab, setTab] = useState<TabId>(tabFromHash);
   const [perms, setPerms] = useState<Permissions | null>(null);
+  const [asked, setAsked] = useState(false);
 
   useEffect(() => {
     const go = (t: unknown) => TABS.some((x) => x.id === t) && setTab(t as TabId);
@@ -65,6 +66,7 @@ export default function SettingsApp() {
   if (!s) return null;
   const pro = license?.valid ?? false;
   const props = { s, update, pro };
+  const pastes = s.history.enabled && (s.history.clickPastes || s.history.numberPaste || s.shortcuts.pasteLast !== "");
   const current = TABS.find((t) => t.id === tab)!;
 
   return (
@@ -97,11 +99,32 @@ export default function SettingsApp() {
         )}
       </nav>
       <main className="min-w-0 flex-1 overflow-y-auto px-7 pt-5 pb-8">
+        {pastes && perms && !perms.accessibility && (
+          <div role="status" className="mb-5 flex items-center gap-4 rounded-xl bg-amber-500/15 px-3.5 py-2.5">
+            <span className="min-w-0 flex-1">
+              <b className="block text-[13px] font-semibold">Pasting is off</b>
+              <span className="text-[12px] text-black/70 dark:text-white/70">
+                {asked
+                  ? "Switch on Notchboard under Accessibility. Already on? Switch it off and on again."
+                  : "macOS needs your OK once. Until then, clicking a card only copies it."}
+              </span>
+            </span>
+            <button
+              className="btn btn-primary shrink-0"
+              onClick={() => {
+                setAsked(true);
+                void api.requestAccessibility();
+              }}
+            >
+              Turn it on
+            </button>
+          </div>
+        )}
         <h1 className="text-[24px] leading-7 font-semibold tracking-tight">{current.label}</h1>
         <p className="mt-1 mb-6 text-[13px] text-black/60 dark:text-white/60">{current.about}</p>
         {tab === "general" && <GeneralTab {...props} />}
         {tab === "notch" && <NotchTab {...props} />}
-        {tab === "clipboard" && <ClipboardTab {...props} perms={perms} />}
+        {tab === "clipboard" && <ClipboardTab {...props} />}
         {tab === "capture" && <CaptureTab {...props} />}
         {tab === "privacy" && <PrivacyTab {...props} />}
         {tab === "shortcuts" && <ShortcutsTab {...props} />}

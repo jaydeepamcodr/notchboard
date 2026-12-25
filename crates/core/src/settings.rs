@@ -53,6 +53,7 @@ pub struct General {
     pub sounds: bool,
     pub haptics: bool,
     pub appearance: String,
+    pub tips: bool,
 }
 
 impl Default for General {
@@ -63,6 +64,7 @@ impl Default for General {
             sounds: false,
             haptics: true,
             appearance: "system".into(),
+            tips: true,
         }
     }
 }
@@ -83,6 +85,7 @@ pub struct Notch {
     pub accent_color: String,
     pub animation: String,
     pub layout: String,
+    pub keep_open: bool,
 }
 
 impl Default for Notch {
@@ -101,6 +104,7 @@ impl Default for Notch {
             accent_color: "#FFB224".into(),
             animation: "spring".into(),
             layout: "grid".into(),
+            keep_open: true,
         }
     }
 }
@@ -156,6 +160,8 @@ pub struct History {
     pub restore_clipboard: bool,
     pub click_pastes: bool,
     pub latest_files: bool,
+    pub edit_before_paste: bool,
+    pub day_labels: bool,
 }
 
 impl Default for History {
@@ -185,6 +191,8 @@ impl Default for History {
             restore_clipboard: false,
             click_pastes: true,
             latest_files: true,
+            edit_before_paste: true,
+            day_labels: true,
         }
     }
 }
@@ -326,6 +334,8 @@ pub struct AppStateFlags {
     pub paused: bool,
     pub onboarding_done: bool,
     pub last_seen_at: u64,
+    /// How many times a tip was shown; each one shows a few times.
+    pub tips_shown: u32,
 }
 
 const DURATIONS_CLEAR: &[u32] = &[10, 30, 60, 120];

@@ -13,6 +13,7 @@ export default function NotchTab({ s, update, pro }: TabProps) {
         <SwitchRow label="Show Notchboard in the notch" hint="Turn off to keep only the menu bar icon and shortcuts." checked={n.enabled} onChange={(v) => update((d) => void (d.notch.enabled = v))} />
         <SwitchRow label="Open when the pointer rests on the notch" checked={n.openOnHover} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.openOnHover = v))} />
         <SwitchRow label="Open when you drag something to the notch" hint="Drop files, pictures, links or text to keep them as cards." checked={n.dropIn} disabled={!n.enabled || !s.history.enabled} onChange={(v) => update((d) => void (d.notch.dropIn = v))} />
+        <SwitchRow label="Keep open" hint="Adds this to the ⋯ menu: the panel then stays open while you paste or drag several things." checked={n.keepOpen} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.keepOpen = v))} />
       </Section>
 
       <Section title="Look" note={pro ? undefined : "Themes and accent colours are part of Pro."}>
@@ -26,6 +27,7 @@ export default function NotchTab({ s, update, pro }: TabProps) {
             onChange={(v) => update((d) => void (d.notch.layout = v))}
           />
         </Row>
+        <SwitchRow label="Day labels" hint="Shows where today ends and yesterday or older copies begin." checked={s.history.dayLabels} disabled={!s.history.enabled} onChange={(v) => update((d) => void (d.history.dayLabels = v))} />
         <Row label="Theme" pro locked={!pro}>
           <Select
             value={n.theme}

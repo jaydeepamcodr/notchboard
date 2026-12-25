@@ -380,7 +380,7 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        self.conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        self.conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")?;
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < 1 {
             self.conn.execute_batch(
@@ -419,6 +419,8 @@ impl Store {
         if version < 2 {
             self.conn.execute_batch("BEGIN; ALTER TABLE items ADD COLUMN remind_at INTEGER; PRAGMA user_version = 2; COMMIT;")?;
         }
+        // A cleared history waits here for Undo, in memory only.
+        self.conn.execute_batch("CREATE TEMP TABLE cleared AS SELECT * FROM items WHERE 0")?;
         Ok(())
     }
 
@@ -619,6 +621,7 @@ impl Store {
             "notes" | "note" => " AND kind IN ('note','task')",
             "pinned" => " AND pinned = 1",
             "replies" => " AND kind = 'reply'",
+            "any" => "",
             _ => " AND kind != 'reply'",
         }
     }
@@ -985,7 +988,7 @@ impl Store {
     fn sweep_orphans(&self) -> Result<()> {
         let ids: HashSet<String> = self
             .conn
-            .prepare("SELECT id FROM items")?
+            .prepare("SELECT id FROM items UNION SELECT id FROM cleared")?
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<_>>()?;
         for d in DIRS {
@@ -1001,19 +1004,38 @@ impl Store {
         Ok(())
     }
 
-    /// Saved replies are not history, so they always stay.
+    /// Saved replies are not history, so they always stay. `undo_clear` works until `forget_cleared`.
     pub fn clear(&self, keep_pinned: bool) -> Result<usize> {
-        let n = if keep_pinned {
-            self.conn.execute("DELETE FROM items WHERE pinned = 0 AND kind != 'reply'", [])?
-        } else {
-            self.conn.execute("DELETE FROM items WHERE kind != 'reply'", [])?
-        };
+        let which = if keep_pinned { "pinned = 0 AND kind != 'reply'" } else { "kind != 'reply'" };
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(&format!("INSERT INTO cleared SELECT * FROM items WHERE {which}"), [])?;
+        let n = tx.execute(&format!("DELETE FROM items WHERE {which}"), [])?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn undo_clear(&self, now: i64) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE cleared SET collection_id = NULL WHERE collection_id NOT IN (SELECT id FROM collections)", [])?;
+        let n = tx.execute("INSERT OR IGNORE INTO items SELECT * FROM cleared WHERE expires_at IS NULL OR expires_at > ?1", params![now])?;
+        tx.execute("DELETE FROM cleared", [])?;
+        tx.commit()?;
         self.sweep_orphans()?;
         Ok(n)
     }
 
+    pub fn can_undo_clear(&self) -> bool {
+        self.conn.query_row("SELECT EXISTS (SELECT 1 FROM cleared)", [], |r| r.get(0)).unwrap_or(false)
+    }
+
+    pub fn forget_cleared(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM cleared", [])?;
+        self.sweep_orphans()
+    }
+
     /// Re-write every item with `next` (None = plain). The current cipher must be able to read existing data.
     pub fn reencrypt(&mut self, next: Option<Cipher>) -> Result<usize> {
+        self.forget_cleared()?;
         let rows: Vec<RawRow> = self
             .conn
             .prepare(&format!("SELECT {COLUMNS} FROM items"))?
@@ -1264,6 +1286,8 @@ mod tests {
         let q = ListQuery { filter: "replies".into(), ..Default::default() };
         let list = s.list(&q, 10).unwrap();
         assert_eq!((list.len(), list[0].meta.title.as_deref()), (1, Some("Address")));
+        let find = |filter: &str, q: &str| s.list(&ListQuery { filter: filter.into(), query: Some(q.into()), ..Default::default() }, 10).unwrap().len();
+        assert_eq!((find("any", "address"), find("any", "hill replies"), find("all", "address")), (1, 1, 0));
         assert!(s.update_reply(&id, Some("Home"), "43 Hill Road").unwrap());
         assert_eq!(s.get(&id).unwrap().unwrap().snippet, "43 Hill Road");
         assert_eq!(s.count_replies().unwrap(), 1);
@@ -1594,6 +1618,37 @@ mod tests {
         assert_eq!(s.clear(true).unwrap(), 1);
         assert_eq!(s.count().unwrap(), 1);
         assert_eq!(s.clear(false).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_cleared_history_can_be_put_back() {
+        let (mut s, t) = store();
+        let big = "x".repeat(LARGE_TEXT + 1);
+        let c = s.save_collection(&Collection { id: "".into(), name: "Client".into(), emoji: None, sort: 0 }).unwrap();
+        let a = s.insert(text_item(&big), true, 1).unwrap().id;
+        let b = s.insert(NewItem { collection_id: Some(c.id.clone()), ..text_item("b") }, true, 2).unwrap().id;
+        s.insert(NewItem { expires_at: Some(50), ..text_item("gone") }, true, 3).unwrap();
+        s.set_pinned(&b, true, None).unwrap();
+        let files = || fs::read_dir(t.0.join("text")).unwrap().count();
+        assert!(!s.can_undo_clear());
+        s.clear(true).unwrap();
+        s.clear(false).unwrap();
+        assert_eq!((s.count().unwrap(), s.can_undo_clear()), (0, true));
+        s.cleanup(10, 0, 0).unwrap();
+        s.delete_collection(&c.id).unwrap();
+        assert_eq!(s.undo_clear(100).unwrap(), 2);
+        assert_eq!(s.get_full(&a).unwrap().unwrap().text.as_deref(), Some(big.as_str()));
+        let b = s.get(&b).unwrap().unwrap();
+        assert_eq!((b.pinned, b.collection_id), (true, None));
+        assert_eq!((s.can_undo_clear(), s.undo_clear(100).unwrap()), (false, 0));
+        s.clear(false).unwrap();
+        assert_eq!(files(), 1);
+        s.forget_cleared().unwrap();
+        assert_eq!((files(), s.undo_clear(100).unwrap()), (0, 0));
+        s.insert(text_item("c"), true, 5).unwrap();
+        s.clear(false).unwrap();
+        s.reencrypt(None).unwrap();
+        assert!(!s.can_undo_clear());
     }
 
     #[test]

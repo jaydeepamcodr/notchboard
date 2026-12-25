@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { getItemFull } from "../../lib/api";
 import { useFileThumb } from "../../lib/hooks";
 import type { FullView, Item } from "../../lib/types";
-import { canOpen } from "./ContextMenu";
+import { canEdit, canOpen } from "./ContextMenu";
 
-export default function Preview({ item, onOpen, onClose }: { item: Item; onOpen: () => void; onClose: () => void }) {
+export default function Preview({ item, onOpen, onEdit, onClose }: { item: Item; onOpen: () => void; onEdit?: () => void; onClose: () => void }) {
   const [full, setFull] = useState<FullView | null | undefined>(undefined);
 
   const thumb = useFileThumb(item, true);
@@ -28,12 +28,18 @@ export default function Preview({ item, onOpen, onClose }: { item: Item; onOpen:
             · {item.meta.width}×{item.meta.height}
           </span>
         )}
+        <span className="flex-1" />
+        {onEdit && canEdit(item) && (
+          <button className="btn btn-sm" title="⌘E" onClick={onEdit}>
+            Edit and paste
+          </button>
+        )}
         {canOpen(item) && (
-          <button className="btn btn-sm btn-primary ml-auto" title="⌘O" onClick={onOpen}>
+          <button className="btn btn-sm btn-primary" title="⌘O" onClick={onOpen}>
             Open
           </button>
         )}
-        <button className={`btn btn-sm ${canOpen(item) ? "" : "ml-auto"}`} onClick={onClose}>
+        <button className="btn btn-sm" onClick={onClose}>
           Close (Space)
         </button>
       </div>

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
@@ -107,6 +108,17 @@ pub struct OnboardingChoices {
 }
 
 #[tauri::command]
+pub fn tip_shown(app: AppHandle, state: State<'_, AppState>, count: u32) -> Res<()> {
+    let s = {
+        let mut s = state.settings.write().unwrap();
+        s.state.tips_shown = count;
+        crate::settings::save(&state.settings_path, &s).map_err(err)?;
+        s.clone()
+    };
+    app.emit("settings:changed", s).map_err(err)
+}
+
+#[tauri::command]
 pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>, choices: OnboardingChoices) -> Res<()> {
     let mut s = state.settings();
     s.confirm.enabled = choices.confirm;
@@ -154,6 +166,12 @@ pub fn get_item_full(state: State<'_, AppState>, id: String) -> Res<Option<FullV
     }))
 }
 
+/// All of the text, for editing or combining. `get_item_full` only returns enough to show.
+#[tauri::command]
+pub fn get_item_text(state: State<'_, AppState>, id: String) -> Res<String> {
+    state.store().get_full(&id).map_err(err)?.and_then(|f| f.text).ok_or("Item no longer exists".into())
+}
+
 #[derive(Serialize)]
 pub struct FileThumb {
     src: String,
@@ -178,7 +196,7 @@ pub fn copy_item(app: AppHandle, state: State<'_, AppState>, id: String, plain: 
         return Err("Item no longer exists".into());
     }
     if state.settings().history.close_shelf_on_copy {
-        shelf::close(&app, true);
+        shelf::finish(&app, true);
     }
     Ok(())
 }
@@ -201,16 +219,20 @@ pub fn keep_latest(app: AppHandle, state: State<'_, AppState>, path: String) -> 
 
 /// `put_back`: return the user's own last copy to the clipboard afterwards, when that is turned on.
 pub fn paste(app: &AppHandle, id: &str, plain: bool, put_back: bool) -> Res<()> {
+    paste_after(app, put_back, || {
+        if ingest::write_item(app, id, plain)? { Ok(()) } else { Err("Item no longer exists".into()) }
+    })
+}
+
+fn paste_after(app: &AppHandle, put_back: bool, write: impl FnOnce() -> Res<()>) -> Res<()> {
     let state = app.state::<AppState>();
     let put_back = put_back && state.settings().history.restore_clipboard && !state.is_guarded(platform::change_count());
     let before = if put_back && platform::can_post_events() { platform::snapshot_clipboard() } else { None };
-    if !ingest::write_item(app, id, plain)? {
-        return Err("Item no longer exists".into());
-    }
+    write()?;
     if !platform::can_post_events() {
         return Err("no_accessibility".into());
     }
-    shelf::close(app, true);
+    shelf::finish(app, true);
     let ours = platform::change_count();
     let app = app.clone();
     thread::spawn(move || {
@@ -231,6 +253,18 @@ pub fn paste(app: &AppHandle, id: &str, plain: bool, put_back: bool) -> Res<()> 
 #[tauri::command]
 pub fn paste_item(app: AppHandle, id: String, plain: Option<bool>) -> Res<()> {
     paste(&app, &id, plain.unwrap_or(false), true)
+}
+
+/// Paste an edited version of a card. It becomes a new copy; the original stays as it is.
+#[tauri::command]
+pub fn paste_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<()> {
+    if !state.settings().history.edit_before_paste {
+        return Err("Editing before pasting is turned off in Settings".into());
+    }
+    paste_after(&app, true, || {
+        copy_text(text);
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -336,9 +370,41 @@ pub fn toggle_task(app: AppHandle, state: State<'_, AppState>, id: String) -> Re
 }
 
 #[tauri::command]
-pub fn clear_history(app: AppHandle, state: State<'_, AppState>, keep_pinned: bool) -> Res<usize> {
+pub fn clear_history(app: AppHandle, keep_pinned: bool) -> Res<usize> {
+    clear(&app, keep_pinned)
+}
+
+/// How long a cleared history can be put back.
+const UNDO_CLEAR_FOR: Duration = Duration::from_secs(60);
+
+pub fn clear(app: &AppHandle, keep_pinned: bool) -> Res<usize> {
+    let state = app.state::<AppState>();
     let n = state.store().clear(keep_pinned).map_err(err)?;
     state.trash.lock().unwrap().clear();
+    let round = state.clears.fetch_add(1, Ordering::Relaxed) + 1;
+    let handle = app.clone();
+    thread::spawn(move || {
+        thread::sleep(UNDO_CLEAR_FOR);
+        let state = handle.state::<AppState>();
+        // A later clear starts the minute again.
+        if state.clears.load(Ordering::Relaxed) == round {
+            if let Err(e) = state.store().forget_cleared() {
+                log::warn!("could not remove cleared items: {e}");
+            }
+            crate::tray::refresh(&handle);
+        }
+    });
+    let _ = app.emit("items:changed", ());
+    crate::tray::refresh(app);
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn undo_clear(app: AppHandle, state: State<'_, AppState>) -> Res<usize> {
+    if !state.store().can_undo_clear() {
+        return Err("It's too late to undo that".into());
+    }
+    let n = state.store().undo_clear(now_ms()).map_err(err)?;
     let _ = app.emit("items:changed", ());
     crate::tray::refresh(&app);
     Ok(n)
@@ -637,7 +703,7 @@ fn copy_result(app: &AppHandle, text: String) {
     platform::write_clipboard(&ingest::ClipWrite::Text { text, rtf: None, html: None });
     if app.state::<AppState>().settings().history.close_shelf_on_copy {
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || shelf::close(&handle, true));
+        let _ = app.run_on_main_thread(move || shelf::finish(&handle, true));
     }
 }
 
@@ -775,7 +841,7 @@ pub fn open_link(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Not a web link".into());
     }
-    shelf::close(&app, false);
+    shelf::finish(&app, false);
     app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
@@ -816,7 +882,7 @@ pub fn open_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<
     for path in paths {
         app.opener().open_path(path, None::<&str>).map_err(err)?;
     }
-    shelf::close(&app, false);
+    shelf::finish(&app, false);
     Ok(())
 }
 
@@ -831,7 +897,7 @@ pub fn reveal_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Re
         .map(|f| PathBuf::from(&f.path))
         .or(full.image_path)
         .ok_or("Nothing to show in Finder")?;
-    shelf::close(&app, false);
+    shelf::finish(&app, false);
     app.opener().reveal_item_in_dir(path).map_err(err)
 }
 
@@ -840,6 +906,11 @@ pub fn reveal_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Re
 #[tauri::command]
 pub fn shelf_set_interactive(state: State<'_, AppState>, interactive: bool) {
     state.shelf.set_interactive(interactive);
+}
+
+#[tauri::command]
+pub fn shelf_set_kept(state: State<'_, AppState>, kept: bool) {
+    state.shelf.set_kept(kept);
 }
 
 #[tauri::command]

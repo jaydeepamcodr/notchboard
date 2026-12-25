@@ -4,10 +4,10 @@ import type { Collection, ConfirmKind, ConfirmPayload, Item, LicenseStatus, List
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 4,
-  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system" },
+  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system", tips: true },
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
-    externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "grid",
+    externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "grid", keepOpen: true,
   },
   confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
   history: {
@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
     saveRichText: false, dedupe: true, pinsEnabled: true, collections: true, search: true, numberPaste: false,
     plainTextDefault: false, cleanUrls: false, trimWhitespace: false, fetchLinkTitles: false, closeShelfOnCopy: true,
     replies: true, imageText: true, queue: true, textFixes: true, restoreClipboard: false,
-    clickPastes: true, latestFiles: true,
+    clickPastes: true, latestFiles: true, editBeforePaste: true, dayLabels: true,
   },
   capture: {
     enabled: true, inShelf: true, hotkeyEnabled: true, prefixes: true, export: "none",
@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
     hideFromCapture: true, encryptHistory: false,
   },
   shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "", pasteNext: "Alt+Shift+KeyV" },
-  state: { paused: false, onboardingDone: false, lastSeenAt: 0 },
+  state: { paused: false, onboardingDone: false, lastSeenAt: 0, tipsShown: 0 },
 };
 
 const now = Date.now();
@@ -65,12 +65,19 @@ let items: Item[] = [
   mk({ kind: "file", preview: "Invoice-December.pdf", files: [{ path: "/Users/me/Invoice-December.pdf", name: "Invoice-December.pdf", exists: true }], sourceName: "Finder" }, 45),
   mk({ kind: "task", preview: "call bank", snippet: "call bank", pinned: true, tags: ["home"] }, 60),
   mk({ kind: "note", preview: "idea: notch timer", snippet: "idea: notch timer" }, 90),
+  mk({ kind: "link", preview: "tauri.app/start", snippet: "https://tauri.app/start", sourceName: "Safari", meta: { domain: "tauri.app" } }, 1440),
+  mk({ kind: "text", preview: "Meeting moved to Thursday, same room.", sourceName: "Slack" }, 1450),
+  mk({ kind: "text", preview: "Order 1042", sourceName: "Mail" }, 1460),
+  mk({ kind: "text", preview: "Thanks, looks good to me!", sourceName: "Slack" }, 5 * 1440),
+  mk({ kind: "text", preview: "Old address: 5 Lake View", sourceName: "Notes" }, 12 * 1440),
   mk({ kind: "reply", preview: "42 Hill Road, Pune 411001", snippet: "42 Hill Road\nPune 411001", meta: { title: "My address" } }, 200),
   mk({ kind: "text", preview: "482913", snippet: "482913", sensitive: true, expiresAt: now + 120_000, sourceName: "Messages" }, 0),
 ];
 let collections: Collection[] = [{ id: "c1", name: "Client", emoji: "💼", sort: 0 }];
 let settings: Settings = structuredClone(DEFAULT_SETTINGS);
 let deleted: Item[] = [];
+let cleared: Item[] = [];
+let kept = false;
 let mayPaste = false;
 let queue: QueueState = { collecting: false, left: 0, total: 0 };
 let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
@@ -107,7 +114,7 @@ function list(q: ListQuery): Item[] {
   else if (q.filter === "replies") out = out.filter((i) => i.kind === "reply");
   else if (q.filter === "all") out = out.filter((i) => i.kind !== "reply");
   else if (q.filter === "image") out = out.filter((i) => i.kind === "image" || /\.(png|jpe?g)$/.test(i.files[0]?.name ?? ""));
-  else out = out.filter((i) => i.kind === q.filter);
+  else if (q.filter !== "any") out = out.filter((i) => i.kind === q.filter);
   if (q.collectionId) out = out.filter((i) => i.collectionId === q.collectionId);
   if (q.source) out = out.filter((i) => i.sourceName === q.source);
   if (q.query) {
@@ -117,7 +124,7 @@ function list(q: ListQuery): Item[] {
       out = out.filter((i) => i.kind === kind[1]);
       n = n.replace(kind[0], "").trim();
     }
-    out = out.filter((i) => [i.snippet, i.preview, i.sourceName ?? "", i.tags.join(" ")].join(" ").toLowerCase().includes(n));
+    out = out.filter((i) => [i.snippet, i.preview, i.sourceName ?? "", i.meta.title ?? "", i.tags.join(" ")].join(" ").toLowerCase().includes(n));
   }
   out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastUsedAt - a.lastUsedAt);
   return out.slice(q.offset, q.offset + (q.limit || 200));
@@ -178,9 +185,24 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       }
       if (cmd === "paste_item" && !mayPaste) throw "no_accessibility";
       if (settings.confirm.confirmOwnCopies && it) confirm({ kind: it.kind as ConfirmKind, label: "Copied", preview: it.preview });
-      if (settings.history.closeShelfOnCopy) bus.emit("shelf:close");
+      if (settings.history.closeShelfOnCopy && !kept) bus.emit("shelf:close");
       return r(null);
     }
+    case "get_item_text":
+      return r(items.find((i) => i.id === a.id)?.snippet ?? "");
+    case "paste_text":
+      items = [mk({ kind: "text", preview: a.text, snippet: a.text }, 0), ...items];
+      changed();
+      if (!mayPaste) throw "no_accessibility";
+      if (!kept) bus.emit("shelf:close");
+      return r(null);
+    case "tip_shown":
+      settings = { ...settings, state: { ...settings.state, tipsShown: a.count } };
+      bus.emit("settings:changed", settings);
+      return r(null);
+    case "shelf_set_kept":
+      kept = a.kept;
+      return r(null);
     case "paste_index":
       throw license.valid ? "no_accessibility" : "pro_required";
     case "restore_item":
@@ -276,9 +298,17 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r(it);
     }
     case "clear_history":
-      items = a.keepPinned ? items.filter((i) => i.pinned) : [];
+      cleared = items.filter((i) => i.kind !== "reply" && !(a.keepPinned && i.pinned));
+      items = items.filter((i) => !cleared.includes(i));
       changed();
-      return r(0);
+      return r(cleared.length);
+    case "undo_clear": {
+      const n = cleared.length;
+      items = [...items, ...cleared];
+      cleared = [];
+      changed();
+      return r(n);
+    }
     case "get_collections":
       return r(collections);
     case "save_collection": {

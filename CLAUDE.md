@@ -250,7 +250,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — side list with everything you can show (types only when there are any, collections at the end), search/app bar,
   virtualised horizontal list (2 rows by default, or 1 row of large cards; card height fills the area), quick note field below, empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad on top that grows while writing, with buttons for task/pin/tags, saved list below with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad on top that grows while writing, with buttons for task/pin/tags, saved list below with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `MoreMenu.tsx` (the ⋯ menu: keep open, paste in order, pause, settings; what is on also shows as an icon), `EditCard.tsx` (⌘E, edit before pasting), `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -264,23 +264,23 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 `no_accessibility`, `pin_limit`, `reply_limit`, `pro_required`.
 
 ```
-settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
-items:        latest_files, keep_latest(path) → Item, get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
-              paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
-              toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
+settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, tip_shown(count), finish_onboarding(choices)
+items:        latest_files, keep_latest(path) → Item, get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full (first 5000 characters, to show), get_item_text (everything; use it when text is edited or joined), file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
+              paste_text(text), paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
+              toggle_task, clear_history(keepPinned), undo_clear (within 60 s), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
 reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
 tools:        save_reply(reply{id?,name,text}), copy_image_text(id), fix_text(id, fix)
 queue:        queue_get, queue_start, queue_set(ids), queue_clear
 collections:  get_collections, save_collection(collection; empty id = new), delete_collection
 drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, open_item(id), reveal_item
-shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
+shelf:        shelf_set_interactive(bool), shelf_set_kept(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
 permissions:  check_permissions → {accessibility, clipboard: granted|ask|denied|default}, request_accessibility,
               open_system_settings(accessibility|automation|clipboard|files), running_apps
 licence:      license_status, license_activate(key), license_deactivate, open_buy_page
 export:       test_export, export_history(path), import_history(path)
 app:          open_settings(tab?)
 ```
-Filters: `all text link image file code notes replies pinned` (`notes` = notes + tasks; `image` also lists single image files).
+Filters: `any` (= all + replies, for search) `all text link image file code notes replies pinned` (`notes` = notes + tasks; `image` also lists single image files).
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
@@ -295,14 +295,14 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 
 | Section | Settings (default) |
 |---|---|
-| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark") |
-| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("grid" = two rows \| "row" = large cards) |
+| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark"), tips (true) |
+| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("grid" = two rows \| "row" = large cards), keepOpen (true; shows it in the ⋯ menu) |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
-| history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true) |
+| history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true), editBeforePaste (true), dayLabels (true) |
 | capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
 | privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), encryptHistory (Pro) |
 | shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active) |
-| state | paused, onboardingDone, lastSeenAt (badge) |
+| state | paused, onboardingDone, lastSeenAt (badge), tipsShown (each tip counts 3 times) |
 
 Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.
 On activation, collections are switched on and history goes to 500 items.
@@ -313,7 +313,7 @@ On activation, collections are switched on and history goes to 500 items.
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ paste into previous app · ⌘↩ copy only (swapped when "Clicking a card" is set to copy) · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · ⌘[ / ⌘] previous or next in the side list · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search ·
+setting; numbers show while ⌘ is held) · ⌘[ / ⌘] previous or next in the side list · Space preview · ⌘E edit, then paste · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
 Start typing to search · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Copy / Open / Pin / Delete.
 Mouse: click paste, ⌘-click copy only, ⌥-click plain, ⇧-click (or ⇧↩) combine several cards into one copy, app badge on a card = only that app, right-click menu, drag out.

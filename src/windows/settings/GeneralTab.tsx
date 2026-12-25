@@ -26,6 +26,19 @@ export default function GeneralTab({ s, update }: TabProps) {
           onChange={(v) => update((d) => void (d.general.showMenuBarIcon = v))}
         />
       </Section>
+      <Section title="Help">
+        <SwitchRow
+          label="Show tips"
+          hint="One short tip at a time at the bottom of the panel. Turn off and on to see them all again."
+          checked={s.general.tips}
+          onChange={(v) =>
+            update((d) => {
+              d.general.tips = v;
+              if (v) d.state.tipsShown = 0;
+            })
+          }
+        />
+      </Section>
       <Section title="Feedback">
         <SwitchRow label="Haptic feedback" hint="A light tick on the trackpad when something is copied." checked={s.general.haptics} onChange={(v) => update((d) => void (d.general.haptics = v))} />
         <SwitchRow label="Sounds" checked={s.general.sounds} onChange={(v) => update((d) => void (d.general.sounds = v))} />

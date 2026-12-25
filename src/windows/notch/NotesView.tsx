@@ -92,8 +92,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
       if (kept.id === item.id) return pad.current?.focus();
       if (kept.text.trim() && kept.text !== kept.saved) return say("Save or clear the note you're writing first.");
       try {
-        const full = await api.getItemFull(item.id);
-        const text = full?.text ?? item.snippet;
+        const text = await api.getItemText(item.id);
         setDraft({ id: item.id, saved: text, task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, remindAt: item.remindAt });
         setPicking(false);
         setTagText("");
@@ -195,10 +194,9 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
 
   async function remove(item: Item) {
     try {
-      const full = await api.getItemFull(item.id);
+      const text = await api.getItemText(item.id);
       await api.deleteItem(item.id);
       if (draft.id === item.id) clear();
-      const text = full?.text ?? item.snippet;
       say(item.kind === "task" ? "Task deleted." : "Note deleted.", {
         label: "Undo",
         run: () => void api.saveNote({ task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, restore: true, done: item.done, remindAt: item.remindAt }).catch(onError),

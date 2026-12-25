@@ -45,14 +45,16 @@ interface Props {
   fixes: boolean;
   imageText: boolean;
   clickPastes: boolean;
+  editing: boolean;
   onAction: (a: MenuAction) => void;
   onClose: () => void;
 }
 
 export const canOpen = (i: Item) => !i.sensitive && (i.kind === "link" || i.kind === "image" || (i.kind === "file" && i.files.some((f) => f.exists)));
+export const canEdit = (i: Item) => !i.sensitive && ["text", "link", "code", "color"].includes(i.kind);
 export const isImageFile = (i: Item) => i.kind === "file" && i.files.length === 1 && /\.(png|jpe?g|heic|tiff?|gif|webp)$/i.test(i.files[0].name);
 
-export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, clickPastes, onAction, onClose }: Props) {
+export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, clickPastes, editing, onAction, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const [sub, setSub] = useState<string | null>(null);
@@ -65,7 +67,8 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
     const maxH = box?.clientHeight ?? window.innerHeight;
     setPos({
       x: Math.max(4, Math.min(x, maxW - el.offsetWidth - 4)),
-      y: Math.max(4, Math.min(y, maxH - el.offsetHeight - 4)),
+      // A long menu may reach over the strip beside the notch.
+      y: Math.min(Math.max(4, y), maxH - el.offsetHeight - 4),
     });
   }, [x, y]);
 
@@ -79,6 +82,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
 
   const files = item.kind === "file" || item.kind === "image";
   const text = !files && item.kind !== "color";
+  const reply = item.kind === "reply";
   const formats = item.kind === "color" ? colorFormats(item.meta.hex ?? item.preview) : null;
 
   const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean; keep?: boolean } = {}) => (
@@ -122,17 +126,18 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {(item.kind === "note" || item.kind === "task") && entry("Edit", "edit")}
+      {(item.kind === "note" || item.kind === "task" || reply) && entry("Edit", "edit", { hint: "⌘E" })}
       {entry("Copy", "copy", { hint: clickPastes ? "⌘↩\u{FE0E}" : "↩\u{FE0E}" })}
       {text && entry("Copy as Plain Text", "copyPlain", { hint: clickPastes ? undefined : "⌥↩\u{FE0E}" })}
       {formats && entry(`Copy ${formats.rgb}`, "copyRgb")}
       {formats && entry(`Copy ${formats.hsl}`, "copyHsl")}
       {entry("Paste", "paste", { hint: clickPastes ? "↩\u{FE0E}" : "⌘↩\u{FE0E}" })}
       {text && entry("Paste as Plain Text", "pastePlain", { hint: clickPastes ? "⌥↩\u{FE0E}" : undefined })}
-      {!files && !item.sensitive && entry("Combine with Other Cards", "pick", { hint: "⇧ click" })}
+      {editing && canEdit(item) && entry("Edit and Paste…", "edit", { hint: "⌘E" })}
+      {!files && !reply && !item.sensitive && entry("Combine with Other Cards", "pick", { hint: "⇧ click" })}
       {sep("s1")}
-      {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
-      {collections &&
+      {pinsEnabled && !reply && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
+      {collections && !reply &&
         submenu("collection", "Add to Collection", pro, false, (
           <>
             {item.collectionId && entry("Remove from collection", { collection: null }, { keep: true })}
@@ -145,7 +150,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {files && entry("Show in Finder", "reveal")}
       {item.kind === "file" && entry("Copy File Path", "copyPath")}
       {imageText && (item.kind === "image" || isImageFile(item)) && entry(pro ? "Copy Text from Image" : "Copy Text from Image (Pro)", "imageText")}
-      {fixes && text && item.kind !== "link" && !item.sensitive && submenu("fix", "Fix Text", pro, true, FIXES.map(([fix, label]) => entry(label, { fix }, { keep: true })))}
+      {fixes && text && !reply && item.kind !== "link" && !item.sensitive && submenu("fix", "Fix Text", pro, true, FIXES.map(([fix, label]) => entry(label, { fix }, { keep: true })))}
       {(item.kind === "text" || item.kind === "link") &&
         !item.sensitive &&
         (notes || replies) &&

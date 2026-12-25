@@ -37,6 +37,8 @@ pub struct ShelfState {
     armed: AtomicBool,
     /// The drag in progress started from one of our own cards.
     own_drag: AtomicBool,
+    /// The user asked the shelf to stay open until they close it.
+    kept: AtomicBool,
     prev_pid: AtomicI32,
     confirm_until: Mutex<Option<Instant>>,
 }
@@ -48,6 +50,10 @@ impl ShelfState {
 
     pub fn set_interactive(&self, v: bool) {
         self.interactive.store(v, Ordering::Relaxed);
+    }
+
+    pub fn set_kept(&self, v: bool) {
+        self.kept.store(v, Ordering::Relaxed);
     }
 
     pub fn own_drag_started(&self) {
@@ -97,11 +103,22 @@ pub fn close(app: &AppHandle, restore_focus: bool) {
         return;
     }
     state.shelf.interactive.store(false, Ordering::Relaxed);
+    state.shelf.kept.store(false, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window("notch") {
         let _ = w.set_ignore_cursor_events(true);
     }
     let _ = app.emit("shelf:close", ());
     if restore_focus {
+        hand_back_focus(&state);
+    }
+}
+
+/// A card was used: close, unless the shelf should stay open.
+pub fn finish(app: &AppHandle, restore_focus: bool) {
+    let state = app.state::<AppState>();
+    if !state.shelf.kept.load(Ordering::Relaxed) {
+        close(app, restore_focus);
+    } else if restore_focus {
         hand_back_focus(&state);
     }
 }
@@ -127,7 +144,7 @@ pub fn toggle(app: &AppHandle, via: Via) {
 /// The notch window lost focus (user clicked another app).
 pub fn on_blur(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.shelf.is_open() && !state.shelf.interactive.load(Ordering::Relaxed) {
+    if state.shelf.is_open() && !state.shelf.interactive.load(Ordering::Relaxed) && !state.shelf.kept.load(Ordering::Relaxed) {
         close(app, false);
     }
 }
@@ -206,11 +223,21 @@ pub fn watch_hover(app: AppHandle) {
                     if state.shelf.is_open() {
                         interval = Duration::from_millis(50);
                         inside_since = None;
+                        let kept = state.shelf.kept.load(Ordering::Relaxed);
+                        if kept {
+                            // Other apps can be used meanwhile; paste into the latest one.
+                            let own = std::process::id() as i32;
+                            if let Some(pid) = platform::frontmost_pid().filter(|p| *p != own) {
+                                state.shelf.prev_pid.store(pid, Ordering::Relaxed);
+                            }
+                            outside_since = None;
+                        }
                         if g.shelf_rect().contains(mx, my) {
                             state.shelf.armed.store(true, Ordering::Relaxed);
                             outside_since = None;
                         } else if state.shelf.armed.load(Ordering::Relaxed)
                             && !state.shelf.interactive.load(Ordering::Relaxed)
+                            && !kept
                         {
                             let since = *outside_since.get_or_insert_with(Instant::now);
                             if since.elapsed() >= Duration::from_millis(s.notch.close_delay_ms as u64) {

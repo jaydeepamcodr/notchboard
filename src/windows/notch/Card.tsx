@@ -162,6 +162,8 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
         {item.sourceIcon && <img src={item.sourceIcon} alt="" className="size-3.5 shrink-0" draggable={false} />}
         {missing ? (
           <span className="font-semibold">Missing</span>
+        ) : item.kind === "reply" ? (
+          <span>Saved reply</span>
         ) : item.tags.length > 0 ? (
           <span className="truncate">#{item.tags[0]}</span>
         ) : (
@@ -174,7 +176,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
               {whenLabel(item.remindAt)}
             </>
           ) : (
-            ago(item.lastUsedAt)
+            item.kind !== "reply" && ago(item.lastUsedAt)
           )}
         </span>
         {item.pinned && <Pin className="size-2.5 shrink-0" />}
@@ -217,7 +219,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
               <ScanText className="size-3.5" />
             </QuickButton>
           )}
-          {pinsEnabled && !readable && (
+          {pinsEnabled && !readable && item.kind !== "reply" && (
             <QuickButton label={item.pinned ? "Unpin" : "Pin"} on={item.pinned} onClick={() => onQuick("pin")}>
               <PinLine className="size-3.5" />
             </QuickButton>
@@ -334,6 +336,19 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
         </div>
       );
     }
+    case "reply":
+      return (
+        <div className="flex min-h-0 flex-col gap-0.5">
+          {item.meta.title && (
+            <span style={clampLines(compact ? 1 : 2)} className="text-[14px] leading-[18px] font-semibold wrap-anywhere">
+              {item.meta.title}
+            </span>
+          )}
+          <span style={clampLines(compact ? (item.meta.title ? 3 : 4) : 7)} className={`wrap-anywhere whitespace-pre-line ${item.meta.title ? "text-[11px] leading-[15px] text-ink/75" : ""}`}>
+            {item.snippet}
+          </span>
+        </div>
+      );
     case "color": {
       const hex = item.meta.hex ?? item.preview;
       return (

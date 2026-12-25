@@ -21,13 +21,15 @@ const key = (d: Draft) => `${d.name}\n${d.text}`;
 interface Props {
   items: Item[];
   searching: boolean;
+  editId: string | null;
+  onEditStarted: () => void;
   onPaste: (item: Item) => void;
   onBusy: (busy: boolean) => void;
   onError: (e: unknown) => void;
   say: (text: string, action?: { label: string; run: () => void }) => void;
 }
 
-export default function RepliesView({ items, searching, onPaste, onBusy, onError, say }: Props) {
+export default function RepliesView({ items, searching, editId, onEditStarted, onPaste, onBusy, onError, say }: Props) {
   const [draft, setDraftState] = useState<Draft>(kept);
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -50,7 +52,7 @@ export default function RepliesView({ items, searching, onPaste, onBusy, onError
     if (kept.id === item.id) return pad.current?.focus();
     if (kept.text.trim() && key(kept) !== kept.saved) return say("Save or clear the reply you're writing first.");
     try {
-      const text = (await api.getItemFull(item.id))?.text ?? item.snippet;
+      const text = await api.getItemText(item.id);
       const d = { id: item.id, name: item.meta.title ?? "", text };
       setDraft({ ...d, saved: key(d) });
       pad.current?.focus();
@@ -58,6 +60,14 @@ export default function RepliesView({ items, searching, onPaste, onBusy, onError
       onError(e);
     }
   }
+
+  useEffect(() => {
+    const item = editId && items.find((i) => i.id === editId);
+    if (!item) return;
+    onEditStarted();
+    void edit(item);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editId, items]);
 
   async function save() {
     if (!ready || saving) return;
@@ -74,7 +84,7 @@ export default function RepliesView({ items, searching, onPaste, onBusy, onError
 
   async function remove(item: Item) {
     try {
-      const text = (await api.getItemFull(item.id))?.text ?? item.snippet;
+      const text = await api.getItemText(item.id);
       await api.deleteItem(item.id);
       if (draft.id === item.id) setDraft(EMPTY);
       say("Reply deleted.", { label: "Undo", run: () => void api.saveReply({ name: item.meta.title ?? "", text }).catch(onError) });

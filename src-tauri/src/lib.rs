@@ -16,7 +16,7 @@ mod tray;
 mod windows;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicIsize};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -72,6 +72,7 @@ pub fn run() {
                 queue: Mutex::new(queue::Queue::default()),
                 guarded_copy: AtomicIsize::new(-1),
                 trash: Mutex::new(Vec::new()),
+                clears: AtomicU32::new(0),
             });
             let handle = app.handle().clone();
 
@@ -113,15 +114,18 @@ pub fn run() {
             commands::get_geometry,
             commands::app_info,
             commands::mark_seen,
+            commands::tip_shown,
             commands::finish_onboarding,
             commands::get_items,
             commands::get_item_full,
+            commands::get_item_text,
             commands::get_counts,
             commands::file_thumb,
             commands::latest_files,
             commands::keep_latest,
             commands::copy_item,
             commands::paste_item,
+            commands::paste_text,
             commands::paste_index,
             commands::delete_item,
             commands::restore_item,
@@ -141,6 +145,7 @@ pub fn run() {
             commands::queue_set,
             commands::queue_clear,
             commands::clear_history,
+            commands::undo_clear,
             commands::capture,
             commands::get_collections,
             commands::save_collection,
@@ -152,6 +157,7 @@ pub fn run() {
             commands::copy_file_path,
             commands::copy_text,
             commands::shelf_set_interactive,
+            commands::shelf_set_kept,
             commands::shelf_close,
             commands::shelf_open,
             commands::shortcut_errors,

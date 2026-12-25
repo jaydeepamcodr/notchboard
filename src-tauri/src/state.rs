@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use notchboard_core::license::LicenseRecord;
@@ -34,6 +34,8 @@ pub struct AppState {
     pub guarded_copy: AtomicIsize,
     /// Just deleted cards, for Undo.
     pub trash: Mutex<Vec<(String, Deleted)>>,
+    /// How many times the history was cleared since launch.
+    pub clears: AtomicU32,
 }
 
 impl AppState {

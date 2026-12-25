@@ -22,14 +22,18 @@ export const setSettings = (settings: Settings) => call<Settings>("set_settings"
 export const setPaused = (paused: boolean, minutes?: number) => call<Settings>("set_paused", { paused, minutes });
 export const getGeometry = () => call<Geometry | null>("get_geometry");
 export const appInfo = () => call<AppInfo>("app_info");
+export const tipShown = (count: number) => call<void>("tip_shown", { count });
 export const markSeen = () => call<void>("mark_seen");
 export const finishOnboarding = (choices: { confirm: boolean; history: boolean; capture: boolean; sensitive: boolean; hover: boolean }) =>
   call<void>("finish_onboarding", { choices });
 
 export const getItems = (query: ListQuery) => call<Item[]>("get_items", { query });
 export const getItemFull = (id: string) => call<FullView | null>("get_item_full", { id });
+/** All of the text; getItemFull only has enough to show. */
+export const getItemText = (id: string) => call<string>("get_item_text", { id });
 export const copyItem = (id: string, plain = false) => call<void>("copy_item", { id, plain });
 export const pasteItem = (id: string, plain = false) => call<void>("paste_item", { id, plain });
+export const pasteText = (text: string) => call<void>("paste_text", { text });
 export const pasteIndex = (index: number) => call<void>("paste_index", { index });
 export const deleteItem = (id: string) => call<void>("delete_item", { id });
 export const restoreItem = (id: string) => call<void>("restore_item", { id });
@@ -38,6 +42,7 @@ export const reorderPins = (ids: string[]) => call<void>("reorder_pins", { ids }
 export const setCollection = (id: string, collectionId: string | null) => call<void>("set_collection", { id, collectionId });
 export const toggleTask = (id: string) => call<void>("toggle_task", { id });
 export const clearHistory = (keepPinned: boolean) => call<number>("clear_history", { keepPinned });
+export const undoClear = () => call<number>("undo_clear");
 export const capture = (text: string) => call<Item | null>("capture", { text });
 export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
 
@@ -69,6 +74,7 @@ export const openItem = (id: string) => call<void>("open_item", { id });
 export const revealItem = (id: string) => call<void>("reveal_item", { id });
 
 export const shelfSetInteractive = (interactive: boolean) => call<void>("shelf_set_interactive", { interactive });
+export const shelfSetKept = (kept: boolean) => call<void>("shelf_set_kept", { kept });
 export const shelfClose = (restoreFocus = true) => call<void>("shelf_close", { restoreFocus });
 export const shelfOpen = () => call<void>("shelf_open");
 export const shortcutErrors = () => call<string[]>("shortcut_errors");

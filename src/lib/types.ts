@@ -38,6 +38,7 @@ export interface Settings {
     sounds: boolean;
     haptics: boolean;
     appearance: Appearance;
+    tips: boolean;
   };
   notch: {
     enabled: boolean;
@@ -53,6 +54,7 @@ export interface Settings {
     accentColor: string;
     animation: "spring" | "fade" | "minimal";
     layout: "row" | "grid";
+    keepOpen: boolean;
   };
   confirm: {
     enabled: boolean;
@@ -87,6 +89,8 @@ export interface Settings {
     restoreClipboard: boolean;
     clickPastes: boolean;
     latestFiles: boolean;
+    editBeforePaste: boolean;
+    dayLabels: boolean;
   };
   capture: {
     enabled: boolean;
@@ -122,7 +126,7 @@ export interface Settings {
     encryptHistory: boolean;
   };
   shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string; pasteNext: string };
-  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number };
+  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number; tipsShown: number };
 }
 
 export interface Meta {
@@ -201,7 +205,7 @@ export interface NoteInput {
   remindAt?: number;
 }
 
-export type Filter = "all" | "text" | "link" | "image" | "file" | "code" | "notes" | "replies" | "pinned";
+export type Filter = "all" | "any" | "text" | "link" | "image" | "file" | "code" | "notes" | "replies" | "pinned";
 
 export interface ListQuery {
   filter: Filter;

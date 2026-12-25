@@ -22,6 +22,7 @@ fn kinds_for(word: &str) -> Option<&'static [Kind]> {
         "note" | "notes" => &[Kind::Note],
         "task" | "tasks" | "todo" | "todos" => &[Kind::Task],
         "text" => &[Kind::Text],
+        "reply" | "replies" => &[Kind::Reply],
         _ => return None,
     })
 }

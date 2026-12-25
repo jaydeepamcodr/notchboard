@@ -11,6 +11,12 @@ export function ago(ms: number, now = Date.now()): string {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** The part of the history a card belongs to. */
+export function dayGroup(ms: number, now = new Date()): string {
+  const day = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime();
+  return ms >= day(0) ? "Today" : ms >= day(1) ? "Yesterday" : ms >= day(6) ? "Last 7 days" : "Older";
+}
+
 /** "Today 17:00", "Tomorrow 09:00", "Fri 09:00", "12 Jan 09:00" (in the Mac's own time format). */
 export function whenLabel(ms: number, now = new Date()): string {
   const d = new Date(ms);

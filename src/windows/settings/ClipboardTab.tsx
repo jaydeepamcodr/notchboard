@@ -1,27 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import * as api from "../../lib/api";
 import { onCollectionsChanged, subscribeAll } from "../../lib/events";
 import { isTauri } from "../../lib/tauri";
-import type { Collection, Permissions } from "../../lib/types";
+import type { Collection } from "../../lib/types";
 import { Button, Row, Section, Select, SwitchRow, TextInput, Advanced } from "./controls";
 import type { TabProps } from "./types";
 
 const SIZES = [10, 50, 100, 500, 1000, 5000, 0];
 const RETENTION = [1, 7, 30, 90, 365, 0];
 
-export default function ClipboardTab({ s, update, pro, perms }: TabProps & { perms: Permissions | null }) {
+export default function ClipboardTab({ s, update, pro }: TabProps) {
   const h = s.history;
   const off = !h.enabled;
   const [msg, setMsg] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const undoTimer = useRef<number | undefined>(undefined);
 
   async function clear(keepPinned: boolean) {
     const what = keepPinned ? "everything except pinned items" : "everything, including pinned items";
-    const question = `Delete ${what} from your history?`;
+    const question = `Delete ${what} from your history? You can undo this for a minute.`;
     const ok = isTauri ? await ask(question, { title: "Clear History", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" }) : window.confirm(question);
     if (!ok) return;
     const n = await api.clearHistory(keepPinned);
-    setMsg(`Deleted ${n} items.`);
+    setMsg(`Deleted ${n} ${n === 1 ? "item" : "items"}.`);
+    setCanUndo(n > 0);
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setCanUndo(false), 58_000);
+  }
+
+  async function undo() {
+    setCanUndo(false);
+    try {
+      const n = await api.undoClear();
+      setMsg(`Put back ${n} ${n === 1 ? "item" : "items"}.`);
+    } catch (e) {
+      setMsg(api.errorText(e));
+    }
   }
 
   async function backup() {
@@ -72,7 +87,7 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
 
       <Section title="Organise">
         <SwitchRow label="Pins" hint={pro ? undefined : "Free keeps up to 3 pins."} checked={h.pinsEnabled} disabled={off} onChange={(v) => update((d) => void (d.history.pinsEnabled = v))} />
-        <SwitchRow label="Search" hint="Start typing in the shelf. “images today” and “safari links” work too." checked={h.search} disabled={off} onChange={(v) => update((d) => void (d.history.search = v))} />
+        <SwitchRow label="Search" hint="Start typing in the shelf. “images today” and “safari links” work too. It also finds your saved replies." checked={h.search} disabled={off} onChange={(v) => update((d) => void (d.history.search = v))} />
         <SwitchRow label="Collections" hint="Group items, e.g. per client. Capture with #name adds to a collection." pro locked={!pro} checked={h.collections} disabled={off} onChange={(v) => update((d) => void (d.history.collections = v))} />
         {pro && h.collections && !off && <Collections />}
       </Section>
@@ -98,18 +113,7 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
         </Row>
         <SwitchRow
           label="Paste the first nine items with ⌘1–9"
-          hint={
-            perms && !perms.accessibility ? (
-              <span>
-                Needs Accessibility permission.{" "}
-                <button className="text-brand hover:underline" onClick={() => void api.requestAccessibility()}>
-                  Allow…
-                </button>
-              </span>
-            ) : (
-              "Works while the shelf is open."
-            )
-          }
+          hint="Works while the shelf is open."
           pro
           locked={!pro}
           checked={h.numberPaste}
@@ -117,11 +121,13 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
           onChange={(v) => update((d) => void (d.history.numberPaste = v))}
         />
         <SwitchRow label="Paste in order" hint="Copy several things, then paste them one by one. You choose the keys in Shortcuts." pro locked={!pro} checked={h.queue} disabled={off} onChange={(v) => update((d) => void (d.history.queue = v))} />
+        <SwitchRow label="Edit before pasting" hint="Right-click a card, or press ⌘E, to change its text first." checked={h.editBeforePaste} disabled={off} onChange={(v) => update((d) => void (d.history.editBeforePaste = v))} />
         <SwitchRow label="Put my last copy back after pasting a card" hint="Private copies are never put back." checked={h.restoreClipboard} disabled={off} onChange={(v) => update((d) => void (d.history.restoreClipboard = v))} />
       </Section>
 
       <Section title="Data" note={msg}>
         <Row label="Clear history" hint={h.replies ? "Saved replies always stay." : undefined}>
+          {canUndo && <Button onClick={() => void undo()}>Undo</Button>}
           <Button kind="danger" onClick={() => void clear(true)}>
             Keep pinned
           </Button>

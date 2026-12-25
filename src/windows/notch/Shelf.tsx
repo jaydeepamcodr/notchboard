@@ -3,17 +3,19 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { flushSync } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as api from "../../lib/api";
-import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, subscribeAll } from "../../lib/events";
-import { colorFormats, shortcutLabel } from "../../lib/format";
+import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, onShelfClose, subscribeAll } from "../../lib/events";
+import { colorFormats, dayGroup, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
 import type { Collection, Counts, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
 import { accentStyle, Logo } from "../../components/brand";
-import { Bubble, Close, Code, FileLine, Folder, Gear, Grid, InOrder, Inbox, LinkLine, Pause, Pencil, Picture, PinLine, Play, Search, TaskCheck } from "../../components/icons";
+import { Bubble, Close, Code, FileLine, Folder, Gear, Grid, InOrder, Inbox, LinkLine, More, Pause, Pencil, Picture, PinLine, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
-import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
+import ContextMenu, { canEdit, canOpen, type MenuAction } from "./ContextMenu";
+import EditCard from "./EditCard";
 import NotesView from "./NotesView";
 import PastePermission from "./PastePermission";
 import LatestFiles from "./LatestFiles";
+import MoreMenu, { type MoreEntry } from "./MoreMenu";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
@@ -29,6 +31,8 @@ const SIDE: { id: Filter; label: string; Icon: typeof LinkLine; gap?: boolean }[
 ];
 const GAP = 8;
 const DIVIDER = 10;
+const LABEL = 22;
+const TIP_TIMES = 3;
 const QUICK_MAX_H = 92;
 const RING = 5;
 const DEAL_STEP = 0.035;
@@ -61,8 +65,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [collections, setCollections] = useState<Collection[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [counts, setCounts] = useState<Counts | null>(null);
-  const [latestOpen, setLatestOpen] = useState(false);
-  const latestRef = useRef<HTMLDivElement>(null);
+  const [popover, setPopover] = useState<"latest" | "more" | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const [keepOpen, setKeepOpen] = useState(false);
+  const [editing, setEditing] = useState<Item | null>(null);
+  const [tipAt, setTipAt] = useState(-1);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [capture, setCapture] = useState("");
@@ -140,7 +147,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     // Search looks everywhere, whatever is chosen at the side. Notes and Replies search themselves.
     const everywhere = q !== undefined && filter !== "notes" && filter !== "replies";
     const list = await api.getItems({
-      filter: !s.history.enabled ? "notes" : everywhere ? "all" : filter,
+      filter: !s.history.enabled ? "notes" : everywhere ? (s.history.replies ? "any" : "all") : filter,
       query: q,
       collectionId: canCollections && !everywhere ? collectionId ?? undefined : undefined,
       source: everywhere ? undefined : source ?? undefined,
@@ -148,9 +155,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       offset: 0,
     });
     api.getCounts().then(setCounts);
-    setItems(list);
+    // A reply found by its name is most likely the one that's wanted.
+    const named = (i: Item) => i.kind === "reply" && !!i.meta.title?.toLowerCase().includes(q!.toLowerCase());
+    setItems(everywhere ? [...list.filter(named), ...list.filter((i) => !named(i))] : list);
     setLoaded(true);
-  }, [filter, query, collectionId, source, canSearch, canCollections, s.history.enabled, s.capture.enabled]);
+  }, [filter, query, collectionId, source, canSearch, canCollections, s.history.enabled, s.history.replies, s.capture.enabled]);
 
   useEffect(() => {
     void load();
@@ -165,25 +174,31 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [load, canCollections]);
 
   useEffect(() => {
-    if (!latestOpen) return;
+    if (!popover) return;
     const away = (e: MouseEvent) => {
-      if (!latestRef.current?.contains(e.target as Node)) setLatestOpen(false);
+      if (!controlsRef.current?.contains(e.target as Node)) setPopover(null);
     };
     window.addEventListener("mousedown", away, true);
     return () => window.removeEventListener("mousedown", away, true);
-  }, [latestOpen]);
+  }, [popover]);
 
   useEffect(() => {
     api.queueGet().then(setQueue);
-    return subscribeAll([onQueue(setQueue), onDropHover(setDropping)]);
+    return subscribeAll([onQueue(setQueue), onDropHover(setDropping), onShelfClose(() => setKeepOpen(false))]);
   }, []);
+
+  // While the permission is explained, System Settings must not become the app to paste into.
+  useEffect(() => {
+    void api.shelfSetKept(keepOpen && askPaste === null);
+  }, [keepOpen, askPaste]);
 
   // Each time the shelf opens: reset selection, check permissions, focus what the user came for.
   useEffect(() => {
     setSelected(0);
     setMenu(null);
     setPreview(null);
-    setLatestOpen(false);
+    setPopover(null);
+    setEditing(null);
     setKeysUsed(via === "hotkey");
     if (via === "permission") setAskPaste({ item: null });
     if (via === "capture" && s.capture.enabled) {
@@ -198,14 +213,35 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     scrollRef.current?.scrollTo({ left: 0 });
   }, [openCount, via, s.capture.enabled]);
 
+  const tips = [
+    { text: "Right-click a card for more", on: true },
+    { text: "⇧-click cards to combine them", on: true },
+    { text: "Start typing to search", on: canSearch },
+    { text: "Press ⌘E to edit a copy, then paste it", on: s.history.editBeforePaste },
+    { text: "Drag a card into any app", on: true },
+    { text: "Paste several in a row: ⋯ → Keep open", on: s.notch.keepOpen },
+    { text: "Press Space to look at a card up close", on: true },
+    { text: "Drag files to the notch to keep them", on: s.notch.dropIn },
+  ];
+  // One tip each time the shelf opens. It counts once it has been on screen for a moment.
+  useEffect(() => {
+    const from = Math.floor(s.state.tipsShown / TIP_TIMES);
+    const at = s.general.tips ? tips.findIndex((t, i) => i >= from && t.on) : -1;
+    setTipAt(at);
+    if (at < 0) return;
+    const t = window.setTimeout(() => void api.tipShown(Math.max(s.state.tipsShown, at * TIP_TIMES) + 1), 3000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCount]);
+
   // Whatever had focus can disappear with its tab; keys must keep working.
   useEffect(() => {
     if (document.activeElement === document.body) root.current?.focus();
   }, [filter, collectionId, source, items, picks, searchOpen]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || latestOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, latestOpen, askPaste, capture, writing, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || popover !== null || editing !== null || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, popover, editing, askPaste, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -222,19 +258,31 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     if (selected >= items.length) setSelected(Math.max(0, items.length - 1));
   }, [items.length, selected]);
 
-  const dividerAt = useMemo(() => {
-    const i = items.findIndex((it) => !it.pinned);
-    return i > 0 ? i : -1;
-  }, [items]);
-
-  // Columns: one card per column in row layout, two in grid layout.
-  const columns = Math.ceil(items.length / rows);
-  const dividerCol = dividerAt > 0 && dividerAt % rows === 0 ? dividerAt / rows : -1;
+  // Columns hold up to `rows` cards. With day labels, days before today start a new column.
+  const labels = s.history.dayLabels && !(searchOpen && query.trim());
+  const today = new Date().toDateString();
+  const columns = useMemo(() => {
+    const cols: { at: number; n: number; label?: string; divider?: boolean }[] = [];
+    let last = "Today";
+    items.forEach((item, i) => {
+      const day = labels && !item.pinned ? dayGroup(item.lastUsedAt) : "Today";
+      const label = day !== last && day !== "Today" ? day : undefined;
+      const divider = i > 0 && !item.pinned && items[i - 1].pinned && !label;
+      const col = cols[cols.length - 1];
+      if (!col || col.n === rows || label) cols.push({ at: i, n: 1, label, divider });
+      else col.n += 1;
+      last = day;
+    });
+    return cols;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, labels, rows, today]);
+  const colOf = (i: number) => Math.max(0, columns.findIndex((c) => i < c.at + c.n));
+  const lead = (c: number) => (columns[c]?.label ? LABEL : columns[c]?.divider ? DIVIDER : 0);
   const virt = useVirtualizer({
     horizontal: true,
-    count: columns,
+    count: columns.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (c) => cardW + GAP + (c === dividerCol ? DIVIDER : 0),
+    estimateSize: (c) => cardW + GAP + lead(c),
     paddingStart: RING,
     paddingEnd: FADE,
     scrollPaddingStart: RING,
@@ -244,11 +292,12 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   useEffect(() => {
     virt.measure();
-  }, [cardW, dividerCol, virt]);
+  }, [cardW, columns, virt]);
 
   useEffect(() => {
-    if (items.length) virt.scrollToIndex(Math.floor(selected / rows), { align: "auto" });
-  }, [selected, rows, items.length, virt]);
+    if (items.length) virt.scrollToIndex(colOf(selected), { align: "auto" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, columns, virt]);
 
   const handleError = useCallback(
     (e: unknown) => {
@@ -294,7 +343,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   const togglePick = useCallback(
     (item: Item) => {
-      if (item.sensitive || item.kind === "image" || item.kind === "file") return say("Only text, links, code, colours and notes can be combined.");
+      if (item.sensitive || item.kind === "image" || item.kind === "file" || item.kind === "reply") return say("Only text, links, code, colours and notes can be combined.");
       setPicks((p) => (p.includes(item.id) ? p.filter((id) => id !== item.id) : [...p, item.id]));
     },
     [say],
@@ -311,20 +360,25 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         else if (a === "preview") setPreview(item);
         else if (a === "pick") togglePick(item);
         else if (a === "toReply") {
-          const full = await api.getItemFull(item.id);
-          await api.saveReply({ name: "", text: full?.text ?? item.snippet });
+          await api.saveReply({ name: "", text: await api.getItemText(item.id) });
           say("Saved to Replies.");
         } else if (a === "imageText") {
           if (pro) say("Reading the image…");
           await api.copyImageText(item.id);
           setNotice(null);
         } else if (a === "toNote" || a === "toTask") {
-          const full = await api.getItemFull(item.id);
-          await api.saveNote({ task: a === "toTask", text: full?.text ?? item.snippet, tags: [], pinned: false });
+          await api.saveNote({ task: a === "toTask", text: await api.getItemText(item.id), tags: [], pinned: false });
         } else if (a === "edit") {
-          setFilter("notes");
-          setCollectionId(null);
-          setEditId(item.id);
+          if (item.kind === "note" || item.kind === "task" || item.kind === "reply") {
+            setSearchOpen(false);
+            setQuery("");
+            setSource(null);
+            setFilter(item.kind === "reply" ? "replies" : "notes");
+            setCollectionId(null);
+            setEditId(item.id);
+          } else if (!s.history.editBeforePaste) say("Turn on editing in Settings → Clipboard.");
+          else if (canEdit(item)) setEditing(item);
+          else say(item.sensitive ? "Private copies can't be edited." : "Only text can be edited.");
         }
         else if (a === "copyRgb" || a === "copyHsl") {
           const f = colorFormats(item.meta.hex ?? item.preview);
@@ -345,11 +399,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         } else handleError(e);
       }
     },
-    [handleError, remove, say, togglePick, pro],
+    [handleError, remove, say, togglePick, pro, s.history.editBeforePaste],
   );
 
   async function takeLatest(path: string, paste: boolean) {
-    setLatestOpen(false);
+    setPopover(null);
     try {
       const item = await api.keepLatest(path);
       if (paste) return void act(item, "paste");
@@ -362,12 +416,35 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     }
   }
 
+  function closeAfterCopy() {
+    if (s.history.closeShelfOnCopy && !keepOpen) void api.shelfClose(true);
+  }
+
+  function closeEditor() {
+    setEditing(null);
+    root.current?.focus();
+  }
+
+  async function finishEdit(text: string, paste: boolean) {
+    try {
+      await (paste ? api.pasteText(text) : api.copyText(text));
+      closeEditor();
+      if (!paste) closeAfterCopy();
+    } catch (e) {
+      closeEditor();
+      if (api.errorText(e) === "no_accessibility" && !askedToPaste) {
+        askedToPaste = true;
+        setAskPaste({ item: null });
+      } else handleError(e);
+    }
+  }
+
   async function copyPicks() {
     try {
-      const full = await Promise.all(picks.map((id) => api.getItemFull(id)));
-      await api.copyText(full.map((f) => f?.text ?? "").filter(Boolean).join("\n"));
+      const texts = await Promise.all(picks.map((id) => api.getItemText(id)));
+      await api.copyText(texts.filter(Boolean).join("\n"));
       setPicks([]);
-      if (s.history.closeShelfOnCopy) void api.shelfClose(true);
+      closeAfterCopy();
     } catch (e) {
       handleError(e);
     }
@@ -425,7 +502,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       e.preventDefault();
       if (askPaste) setAskPaste(null);
       else if (menu) setMenu(null);
-      else if (latestOpen) setLatestOpen(false);
+      else if (popover) setPopover(null);
+      else if (editing) closeEditor();
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
       else if (source) setSource(null);
@@ -436,7 +514,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       } else void api.shelfClose(true);
       return;
     }
-    if (askPaste) return;
+    if (askPaste || editing) return;
     if (e.metaKey && (e.code === "BracketLeft" || e.code === "BracketRight") && places.length > 1) {
       e.preventDefault();
       const i = Math.max(0, places.findIndex((t) => t.on));
@@ -481,6 +559,15 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       }
       return;
     }
+    if (e.metaKey && e.key.toLowerCase() === "e") {
+      const target = preview ?? (padView ? null : items[selected]);
+      if (target) {
+        e.preventDefault();
+        setPreview(null);
+        void act(target, "edit");
+      }
+      return;
+    }
     if (e.metaKey && e.key === ",") {
       e.preventDefault();
       void api.openSettings();
@@ -494,22 +581,26 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     }
 
     const item = items[selected];
-    const step = (d: number) => {
+    const step = (across: number, down: number) => {
       e.preventDefault();
       setKeysUsed(true);
-      setSelected((i) => Math.min(Math.max(0, i + d), Math.max(0, items.length - 1)));
+      const c = colOf(selected);
+      const next = columns[c + across];
+      if (!next) return;
+      const row = selected - columns[c].at + down;
+      if (row >= 0) setSelected(next.at + Math.min(row, next.n - 1));
     };
     switch (e.key) {
       case "ArrowRight":
         if (e.metaKey && item?.pinned) return void movePin(item, 1);
-        return step(rows);
+        return step(1, 0);
       case "ArrowLeft":
         if (e.metaKey && item?.pinned) return void movePin(item, -1);
-        return step(-rows);
+        return step(-1, 0);
       case "ArrowDown":
-        return grid ? step(selected % 2 === 0 ? 1 : 0) : undefined;
+        return grid ? step(0, 1) : undefined;
       case "ArrowUp":
-        return grid ? step(selected % 2 === 1 ? -1 : 0) : undefined;
+        return grid ? step(0, -1) : undefined;
       case "Enter":
         e.preventDefault();
         if (picks.length && !e.shiftKey) void copyPicks();
@@ -602,6 +693,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const showCapture = s.capture.enabled && s.capture.inShelf;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
+  const tip = !padView && !searchOpen && items.length > 1 ? tips[tipAt]?.text : undefined;
+
   let empty: React.ReactNode = null;
   if (!s.history.enabled && !notesView) {
     empty = (
@@ -633,12 +726,43 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   const isTask = quickTask || (s.capture.prefixes && /^t /i.test(capture));
   const queueOn = !!queue && (queue.collecting || queue.left > 0);
+  const keep = {
+    label: keepOpen ? "Stop keeping open" : "Keep open",
+    icon: <PinLine className="size-3.5" />,
+    on: keepOpen,
+    run: () => setKeepOpen(!keepOpen),
+  };
+  const order = {
+    label: queueOn ? "Stop pasting in order" : "Paste in order",
+    icon: <InOrder className="size-3.5" />,
+    on: queueOn,
+    run: () => void (queueOn ? api.queueClear() : startQueue()),
+  };
+  const pause = {
+    label: s.state.paused ? "Resume saving copies" : "Pause saving copies",
+    icon: s.state.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />,
+    on: s.state.paused,
+    run: () => void api.setPaused(!s.state.paused),
+  };
+  const more: MoreEntry[] = [
+    ...(s.notch.keepOpen ? [{ ...keep, hint: keepOpen ? undefined : "Paste several things in a row" }] : []),
+    ...(s.history.queue && s.history.enabled ? [{ ...order, pro: !pro, hint: queueOn ? undefined : `Copy several things, then press ${nextKey}` }] : []),
+    { ...pause, keys: shortcutLabel(s.shortcuts.pause) },
+    { label: "Settings", icon: <Gear className="size-3.5" />, keys: "⌘,", run: () => void api.openSettings() },
+  ];
   const controls = (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div ref={controlsRef} className="flex shrink-0 items-center gap-0.5">
+      {/* What is on shows here, so it isn't forgotten. */}
+      {[keep, order, pause].filter((c) => c.on).map((c) => (
+        <IconButton key={c.label} title={c.label} on onClick={c.run}>
+          {c.icon}
+        </IconButton>
+      ))}
       {canSearch && (
         <IconButton
           title="Search ⌘F"
           onClick={() => {
+            setPopover(null);
             setSearchOpen((o) => !o);
             setQuery("");
             requestAnimationFrame(() => searchRef.current?.focus());
@@ -648,24 +772,19 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </IconButton>
       )}
       {s.history.latestFiles && s.history.enabled && (
-        <div ref={latestRef} className="relative">
-          <IconButton title="Last screenshot and download" on={latestOpen} onClick={() => setLatestOpen(!latestOpen)}>
+        <div className="relative">
+          <IconButton title="Last screenshot and download" on={popover === "latest"} onClick={() => setPopover(popover === "latest" ? null : "latest")}>
             <Inbox className="size-3.5" />
           </IconButton>
-          {latestOpen && <LatestFiles onUse={(path, paste) => void takeLatest(path, paste)} />}
+          {popover === "latest" && <LatestFiles onUse={(path, paste) => void takeLatest(path, paste)} />}
         </div>
       )}
-      {s.history.queue && s.history.enabled && (
-        <IconButton title={queueOn ? "Stop pasting in order" : "Paste in order"} hint={queueOn ? undefined : `Copy several things, then press ${nextKey} to paste them one by one`} on={queueOn} dim={!pro} onClick={() => void (queueOn ? api.queueClear() : startQueue())}>
-          <InOrder className="size-3.5" />
+      <div className="relative">
+        <IconButton title="More" on={popover === "more"} onClick={() => setPopover(popover === "more" ? null : "more")}>
+          <More className="size-3.5" />
         </IconButton>
-      )}
-      <IconButton title={s.state.paused ? "Resume" : "Pause"} hint={s.state.paused ? "Start saving copies again" : "Copies are not saved until you resume"} on={s.state.paused} onClick={() => void api.setPaused(!s.state.paused)}>
-        {s.state.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-      </IconButton>
-      <IconButton title="Settings ⌘," onClick={() => void api.openSettings()}>
-        <Gear className="size-3.5" />
-      </IconButton>
+        {popover === "more" && <MoreMenu entries={more} onClose={() => setPopover(null)} />}
+      </div>
     </div>
   );
   const unlock = !pro && (
@@ -770,7 +889,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                 say={say}
               />
             ) : repliesView ? (
-              <RepliesView items={items} searching={searchOpen} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
+              <RepliesView items={items} searching={searchOpen} editId={editId} onEditStarted={endEditRequest} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
             ) : empty ?? (
               <div
                 ref={scrollRef}
@@ -786,11 +905,16 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                     <div
                       key={col.key}
                       className="absolute flex flex-col"
-                      style={{ top: RING, left: col.start + (col.index === dividerCol ? DIVIDER : 0), gap: GAP, height: rows * cardH + (rows - 1) * GAP }}
+                      style={{ top: RING, left: col.start + lead(col.index), gap: GAP, height: rows * cardH + (rows - 1) * GAP }}
                     >
-                      {col.index === dividerCol && <span className="absolute top-2 bottom-2 w-px bg-ink/15" style={{ left: -DIVIDER / 2 - 1 }} />}
-                      {Array.from({ length: rows }, (_, r) => {
-                        const idx = col.index * rows + r;
+                      {columns[col.index].divider && <span className="absolute top-2 bottom-2 w-px bg-ink/15" style={{ left: -DIVIDER / 2 - 1 }} />}
+                      {columns[col.index].label && (
+                        <span className="absolute inset-y-0 flex rotate-180 items-center justify-center text-[11px] leading-4 font-semibold text-ink/65 [writing-mode:vertical-rl]" style={{ left: -LABEL + 1, width: 16 }}>
+                          {columns[col.index].label}
+                        </span>
+                      )}
+                      {Array.from({ length: columns[col.index].n }, (_, r) => {
+                        const idx = columns[col.index].at + r;
                         const item = items[idx];
                         if (!item) return null;
                         return (
@@ -895,7 +1019,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                 )}
               </div>
             )}
-            {!capFocus && !empty && (picks.length > 0 || queueOn || needAx) && (
+            {!capFocus && !empty && (picks.length > 0 || queueOn || needAx || tip) && (
               <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
                 {picks.length > 0 ? (
                   <motion.span className="flex items-center gap-1.5" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
@@ -931,7 +1055,23 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                   <button className="btn btn-sm text-alert" onClick={() => setAskPaste({ item: null })}>
                     Allow Accessibility for ⌘1–9
                   </button>
-                ) : null}
+                ) : (
+                  <span className="flex items-center gap-1 text-[12px] text-ink/70">
+                    <b className="mr-0.5 font-semibold text-[var(--accent)]">Tip</b>
+                    {tip}
+                    <button
+                      aria-label="Don't show this tip again"
+                      title="Don't show this tip again"
+                      className="rounded-md p-1.5 hover:bg-ink/10 hover:text-ink"
+                      onClick={() => {
+                        void api.tipShown((tipAt + 1) * TIP_TIMES);
+                        setTipAt(-1);
+                      }}
+                    >
+                      <Close className="size-2" />
+                    </button>
+                  </span>
+                )}
               </span>
             )}
           </div>
@@ -969,7 +1109,22 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           />
         )}
       </AnimatePresence>
-      {preview && <Preview item={preview} onOpen={() => void act(preview, "open")} onClose={() => setPreview(null)} />}
+      {preview && (
+        <Preview
+          item={preview}
+          onOpen={() => void act(preview, "open")}
+          onEdit={
+            s.history.editBeforePaste
+              ? () => {
+                  setPreview(null);
+                  setEditing(preview);
+                }
+              : undefined
+          }
+          onClose={() => setPreview(null)}
+        />
+      )}
+      {editing && <EditCard item={editing} onPaste={(t) => void finishEdit(t, true)} onCopy={(t) => void finishEdit(t, false)} onClose={closeEditor} onError={handleError} />}
       {menu && (
         <ContextMenu
           item={menu.item}
@@ -983,6 +1138,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           fixes={s.history.textFixes}
           imageText={s.history.imageText}
           clickPastes={clickPastes}
+          editing={s.history.editBeforePaste}
           onAction={(a) => void act(menu.item, a)}
           onClose={() => setMenu(null)}
         />
@@ -1004,11 +1160,11 @@ function Tip({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
-function IconButton({ title, hint, on, dim, onClick, children }: { title: string; hint?: string; on?: boolean; dim?: boolean; onClick: () => void; children: React.ReactNode }) {
+function IconButton({ title, hint, on, onClick, children }: { title: string; hint?: string; on?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       aria-label={hint ? `${title}: ${hint}` : title}
-      className={`group/tip relative rounded-md p-1.5 transition-colors hover:bg-ink/10 hover:text-ink ${on ? "text-[var(--accent)]" : dim ? "text-ink/35" : "text-ink/70"}`}
+      className={`group/tip relative rounded-md p-1.5 transition-colors hover:bg-ink/10 hover:text-ink ${on ? "text-[var(--accent)]" : "text-ink/70"}`}
       onClick={onClick}
     >
       {children}
