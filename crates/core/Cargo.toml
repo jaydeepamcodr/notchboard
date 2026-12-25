@@ -1,0 +1,18 @@
+[package]
+name = "notchboard-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+url = "2"
+unicode-segmentation = "1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "tiff"] }
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+sha2 = "0.11.3"
+uuid = { version = "1.30.0", features = ["v4"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }

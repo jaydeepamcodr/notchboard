@@ -1,0 +1,206 @@
+/** In-memory backend for the browser preview (no Tauri). Mirrors the Rust commands closely enough to test the UI. */
+import * as bus from "./bus";
+import type { Collection, ConfirmPayload, Item, LicenseStatus, ListQuery, Settings } from "./types";
+
+export const DEFAULT_SETTINGS: Settings = {
+  version: 1,
+  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, language: "system", autoCheckUpdates: true },
+  notch: {
+    enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, hideInFullscreen: true,
+    externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#0A84FF", animation: "spring", layout: "row",
+  },
+  confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
+  history: {
+    enabled: true, maxItems: 10, retentionDays: 7, saveImages: true, keepOriginalImages: false, saveFiles: true,
+    saveRichText: false, dedupe: true, pinsEnabled: true, collections: true, search: true, numberPaste: false,
+    plainTextDefault: false, cleanUrls: false, trimWhitespace: false, fetchLinkTitles: false, closeShelfOnCopy: true,
+  },
+  capture: {
+    enabled: true, inShelf: true, hotkeyEnabled: true, prefixes: true, export: "none",
+    markdownPath: "~/Documents/Notchboard.md", notionDatabaseId: "", remindersList: "", copyAfterCapture: false,
+  },
+  privacy: {
+    detectSensitive: true, ignorePasswordManagers: true, sensitiveMode: "dont_store", maskedExpirySec: 120,
+    autoClear: true, autoClearSec: 30,
+    ignoreApps: ["com.1password.1password", "com.bitwarden.desktop", "com.apple.keychainaccess", "com.apple.Passwords"],
+    patterns: { otp: true, card: true, pan: true, aadhaar: true, apiKeys: true, jwt: true, privateKey: true, entropy: false },
+    hideFromCapture: true, encryptHistory: false,
+  },
+  shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "" },
+  state: { paused: false, onboardingDone: false, lastSeenAt: 0 },
+};
+
+const now = Date.now();
+const SWATCH =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='240' height='160'><defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='#ff7a59'/><stop offset='1' stop-color='#7a5cff'/></linearGradient></defs><rect width='240' height='160' fill='url(#g)'/><circle cx='70' cy='60' r='26' fill='#fff8'/></svg>`,
+  );
+
+let seq = 0;
+function mk(p: Partial<Item> & Pick<Item, "kind" | "preview">, minutesAgo: number): Item {
+  const t = now - minutesAgo * 60_000;
+  return {
+    id: `m${++seq}`, snippet: p.preview, meta: {}, files: [], createdAt: t, lastUsedAt: t, useCount: 0,
+    pinned: false, sensitive: false, done: false, tags: [], ...p,
+  };
+}
+
+let items: Item[] = [
+  mk({ kind: "text", preview: "Dear Bill, the build is ready for testing on dev.", snippet: "Dear Bill,\nthe build is ready for testing on dev.\nRegards", sourceName: "Mail", meta: { chars: 58, lines: 3 } }, 1),
+  mk({ kind: "link", preview: "github.com/tauri-apps/tauri", snippet: "https://github.com/tauri-apps/tauri", sourceName: "Safari", meta: { domain: "github.com" } }, 3),
+  mk({ kind: "image", preview: "1200×800", thumb: SWATCH, sourceName: "Preview", meta: { width: 1200, height: 800 } }, 8),
+  mk({ kind: "code", preview: "fn main() { println!(\"hi\"); }", snippet: "fn main() {\n    println!(\"hi\");\n}", sourceName: "Code", meta: { lines: 3 } }, 15),
+  mk({ kind: "color", preview: "#FF5733", snippet: "#FF5733", sourceName: "Figma", meta: { hex: "#FF5733" } }, 30),
+  mk({ kind: "file", preview: "Invoice-December.pdf", files: [{ path: "/Users/me/Invoice-December.pdf", name: "Invoice-December.pdf", exists: true }], sourceName: "Finder" }, 45),
+  mk({ kind: "task", preview: "call bank", snippet: "call bank", pinned: true, tags: ["home"] }, 60),
+  mk({ kind: "note", preview: "idea: notch timer", snippet: "idea: notch timer" }, 90),
+  mk({ kind: "text", preview: "482913", snippet: "482913", sensitive: true, expiresAt: now + 120_000, sourceName: "Messages" }, 0),
+];
+let collections: Collection[] = [{ id: "c1", name: "Client", emoji: "💼", sort: 0 }];
+let settings: Settings = structuredClone(DEFAULT_SETTINGS);
+let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
+
+function changed() {
+  bus.emit("items:changed");
+}
+
+function confirm(p: ConfirmPayload) {
+  bus.emit("clip:confirm", p);
+}
+
+function list(q: ListQuery): Item[] {
+  let out = items.filter((i) => !i.expiresAt || i.expiresAt > Date.now());
+  if (q.filter === "notes") out = out.filter((i) => i.kind === "note" || i.kind === "task");
+  else if (q.filter === "pinned") out = out.filter((i) => i.pinned);
+  else if (q.filter !== "all") out = out.filter((i) => i.kind === q.filter);
+  if (q.collectionId) out = out.filter((i) => i.collectionId === q.collectionId);
+  if (q.query) {
+    const n = q.query.toLowerCase();
+    out = out.filter((i) => [i.snippet, i.preview, i.sourceName ?? "", i.tags.join(" ")].join(" ").toLowerCase().includes(n));
+  }
+  out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastUsedAt - a.lastUsedAt);
+  return out.slice(q.offset, q.offset + (q.limit || 200));
+}
+
+export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  const a = args as Record<string, any>;
+  const r = (v: unknown) => v as T;
+  switch (cmd) {
+    case "get_settings":
+      return r(settings);
+    case "set_settings":
+      settings = a.settings;
+      bus.emit("settings:changed", settings);
+      return r(settings);
+    case "set_paused":
+      settings = { ...settings, state: { ...settings.state, paused: a.paused } };
+      bus.emit("settings:changed", settings);
+      return r(settings);
+    case "get_geometry":
+      return r(null);
+    case "app_info":
+      return r({ version: "0.1.0 (browser preview)", pro: license.valid, dataDir: "~/Library/Application Support/com.notchboard.app" });
+    case "get_items":
+      return r(list(a.query));
+    case "get_item_full": {
+      const it = items.find((i) => i.id === a.id);
+      return r(it ? { text: it.snippet, image: it.thumb } : null);
+    }
+    case "copy_item":
+    case "paste_item": {
+      const it = items.find((i) => i.id === a.id);
+      if (it) {
+        it.lastUsedAt = Date.now();
+        changed();
+      }
+      if (cmd === "paste_item") throw "no_accessibility";
+      if (settings.confirm.confirmOwnCopies && it) confirm({ kind: it.kind, label: "Copied", preview: it.preview });
+      if (settings.history.closeShelfOnCopy) bus.emit("shelf:close");
+      return r(null);
+    }
+    case "paste_index":
+      throw license.valid ? "no_accessibility" : "pro_required";
+    case "delete_item":
+      items = items.filter((i) => i.id !== a.id);
+      changed();
+      return r(null);
+    case "pin_item": {
+      const pins = items.filter((i) => i.pinned).length;
+      if (a.pinned && !license.valid && pins >= 3) throw "pin_limit";
+      items = items.map((i) => (i.id === a.id ? { ...i, pinned: a.pinned } : i));
+      changed();
+      return r(null);
+    }
+    case "toggle_task":
+      items = items.map((i) => (i.id === a.id ? { ...i, done: !i.done } : i));
+      changed();
+      return r(null);
+    case "set_collection":
+      if (!license.valid) throw "pro_required";
+      items = items.map((i) => (i.id === a.id ? { ...i, collectionId: a.collectionId ?? undefined } : i));
+      changed();
+      return r(null);
+    case "capture": {
+      const text = String(a.text).trim();
+      if (!text) return r(null);
+      const task = /^t /i.test(text);
+      const it = mk({ kind: task ? "task" : "note", preview: text.replace(/^[tn] /i, ""), snippet: text.replace(/^[tn] /i, "") }, 0);
+      items = [it, ...items];
+      changed();
+      confirm({ kind: it.kind, label: task ? "Task saved" : "Note saved", preview: it.preview });
+      return r(it);
+    }
+    case "clear_history":
+      items = a.keepPinned ? items.filter((i) => i.pinned) : [];
+      changed();
+      return r(0);
+    case "get_collections":
+      return r(collections);
+    case "save_collection": {
+      if (!license.valid) throw "pro_required";
+      const c = { ...a.collection, id: a.collection.id || `c${Date.now()}` };
+      collections = [...collections.filter((x) => x.id !== c.id), c];
+      bus.emit("collections:changed");
+      return r(c);
+    }
+    case "delete_collection":
+      collections = collections.filter((c) => c.id !== a.id);
+      bus.emit("collections:changed");
+      return r(null);
+    case "prepare_drag":
+      throw "Drag-out works only in the Mac app";
+    case "license_status":
+      return r(license);
+    case "license_activate":
+      if (String(a.key).trim().length < 8) throw "This licence key could not be activated.";
+      license = { valid: true, plan: "pro", email: "you@example.com", keyHint: "••••-DEMO", needsReconnect: false, devOverride: false };
+      bus.emit("license:changed", license);
+      return r(license);
+    case "license_deactivate":
+      license = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
+      bus.emit("license:changed", license);
+      return r(license);
+    case "check_permissions":
+      return r({ accessibility: false, clipboard: "granted" });
+    case "running_apps":
+      return r([{ bundle: "com.apple.Safari", name: "Safari" }, { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }]);
+    case "has_notion_token":
+      return r(false);
+    case "copy_text":
+      confirm({ kind: "text", label: `Text copied (${String(a.text).length} chars)`, preview: String(a.text).slice(0, 40), sourceName: "Notchboard" });
+      return r(null);
+    case "shortcut_errors":
+      return r([]);
+    case "check_update":
+      return r({ available: false });
+    case "shelf_close":
+      bus.emit("shelf:close");
+      return r(null);
+    case "finish_onboarding":
+      settings = { ...settings, state: { ...settings.state, onboardingDone: true } };
+      return r(null);
+    default:
+      return r(null);
+  }
+}

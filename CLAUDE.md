@@ -1,0 +1,373 @@
+# Notchboard — full project handoff
+
+This file is everything a new session needs to continue work on Notchboard on the Mac.
+It was written on 2026-12-25 at the end of the first build session (done on a Linux/WSL machine).
+Read it fully before changing code.
+
+---
+
+## 1. The person and how to work with him
+
+- Owner: **Jaydeep**, freelance developer (mainly PHP/Laravel, some JS). This is his **own product**, not client work.
+- He reviews every change himself. **Never commit, push or stage on your own.** Ask "Commit now?" and wait for a yes.
+  Show a short diff summary before a commit. Never force-push.
+- Keep diffs minimal: don't refactor or reformat code the task doesn't need. Match the existing code style.
+- Don't add comments or docblocks unless asked (the code has a few short `///` doc lines; keep that level).
+- Never print or commit secrets (licence keys, Notion tokens, signing keys, `.env` values).
+- Write to him in plain, short English. He often writes in quick, typo-heavy messages: read for intent.
+- Current state of git: `git init -b main` was run, **nothing is committed yet**. The first commit is his decision.
+
+---
+
+## 2. What the product is
+
+**Notchboard: "Your notch becomes a pocket."** A macOS menu-bar app (no Dock icon) that lives in the MacBook notch.
+Three features merged into one panel:
+
+1. **Copy confirmation** — every time you copy, the notch briefly drops down: `✓ Link copied · github.com`.
+   Sensitive copies show `🔒 Sensitive copied · clears in 30s` with a live countdown.
+2. **Clipboard shelf** — hover over the notch (or press a shortcut) and it expands to a 600×280 shelf with your
+   recent copies as cards (text, link, image, file, colour, code, note, task). Click to copy, ⌘-click / ⌘↩ to paste
+   into the previous app, drag a card out into any app, right-click for more.
+3. **Quick capture** — a note field at the top of the shelf (and a global shortcut). `t buy milk` makes a task,
+   `#tag` tags it, `!` at the end pins it. Pro users can also send captures to Apple Notes, Reminders, a Markdown file or Notion.
+
+Every feature has its own on/off switch in Settings.
+
+Business model: free tier + one-time **Pro** licence (LemonSqueezy), sold directly (not the App Store — the sandbox
+would block pasting into other apps and reading other apps' clipboard metadata). Target price around $9–19 one-time.
+Launch idea: 15-second demo video ("Your notch finally does something") on X, r/macapps, Product Hunt.
+
+Competitors to keep in mind: NotchNook, Boring Notch, Alcove (notch shelves); Paste, Maccy, Raycast (clipboard).
+Our difference: automatic copy confirmation + privacy (sensitive detection, auto-clear) + capture, all in the notch.
+
+The long original spec (27 sections) is on the Linux machine at `~/personal/.agent/inbox/notchboard-tauri-spec.md`.
+Everything important from it is in this file; the code is the source of truth where they differ.
+
+---
+
+## 3. Decisions already made (don't re-open unless Jaydeep asks)
+
+- **Tauri v2** (Rust backend + React/TypeScript UI). Not Swift, not Electron.
+- **macOS only for now.** Windows was discussed and deliberately skipped; the `platform/` layer
+  (`macos/` + `fallback.rs`) keeps a later port possible.
+- Built "all at once", not milestone by milestone (his request).
+- **No `tauri-nspanel`.** The notch window is a normal Tauri window raised above the menu bar with objc2
+  (`setLevel(25)` = NSMainMenuWindowLevel + 1, collection behaviour canJoinAllSpaces + stationary + fullScreenAuxiliary).
+  Focus is handled by activating our app when the shelf needs keys, and re-activating the previous app (saved pid) on close.
+- **Hover is detected in Rust** by polling the mouse position (50 ms near the top, 200 ms otherwise), not by web
+  mouse events, because the window is click-through (`set_ignore_cursor_events(true)`) whenever the shelf is closed.
+- **Clipboard is polled** (`NSPasteboard.changeCount` every 300 ms); macOS has no change notification.
+- **Keychain via `security-framework`** (keyring v4 changed its design and was dropped).
+- **Licensing: LemonSqueezy licence API** (activate / validate / deactivate), 30-day offline grace,
+  revalidate every 7 days. Licence record stored in the Keychain (account `license`).
+- **History DB: SQLite (rusqlite, bundled)**; images stored as files; optional AES-256-GCM encryption with the key
+  in the Keychain (account `history-key`).
+- Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
+
+---
+
+## 4. Status (honest)
+
+| Check | Result on Linux |
+|---|---|
+| `cargo test -p notchboard-core` | 74 tests pass |
+| `cargo check -p notchboard` (Linux, uses `platform/fallback.rs`) | clean, no warnings |
+| `cargo check -p notchboard --target aarch64-apple-darwin` | clean, no warnings (type-checks all objc2 code) |
+| `npm run build` (tsc + vite) | clean |
+| Browser preview (mock backend) | shelf, cards, menu, pin, capture, settings, Pro activation, onboarding all worked |
+| **Running on a real Mac** | **NEVER DONE YET** |
+
+So: everything is written, but the first `npm run tauri dev` on the Mac is the real first test.
+Expect runtime issues in the macOS layer (window level, notch geometry, focus, drag, paste). Fix them one by one.
+
+---
+
+## 5. Running it on the Mac
+
+```bash
+xcode-select --install                       # once
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # once
+# Node 24 via nvm or nodejs.org
+npm install
+npm run tauri dev                            # debug app; onboarding opens on first launch
+NOTCHBOARD_DEV_PRO=1 npm run tauri dev       # unlock all Pro features (debug builds only)
+npm run test:core                            # Rust core tests
+npm run dev                                  # browser-only preview at http://localhost:1420/#/notch (mock data)
+```
+
+- Data folder: `~/Library/Application Support/com.notchboard.app/` → `settings.json`, `notchboard.db`, `images/`, `thumbs/`, `rich/`, `text/`.
+  To reset to first launch: quit the app and delete that folder (ask Jaydeep first — it deletes his history).
+- Caches: `~/Library/Caches/com.notchboard.app/` (`drag/` temp files, cleared on launch).
+- Keychain items: service is the app, accounts `license`, `history-key`, `notion-token`.
+- Logs: Rust `log::` macros; run from the terminal to see them.
+
+### First-run test plan (do this with Jaydeep)
+1. App starts with no Dock icon; tray icon appears; onboarding window opens.
+2. Black shape exactly covers the notch (invisible). If it's offset, fix `platform/macos/geometry.rs`.
+3. Menu bar items beside the notch are still clickable (click-through works).
+4. Copy text, a link, an image (⌘⇧⌃4), files in Finder, `#FF5733`, code, `482913` → correct confirmation each time.
+5. Copy a password from 1Password/Passwords app → never stored, no preview.
+6. Hover the notch → shelf opens after ~250 ms, closes ~400 ms after the pointer leaves.
+7. ⌥Space opens/closes the shelf with keyboard focus; ←/→, ↩, ⌘↩ (needs Accessibility), Space, ⌘P, ⌫, Esc.
+8. Drag an image card into Finder/Slack, a text card into Notes.
+9. Type `t test task #home !` in the note field → green pinned task card with tag.
+10. Settings window: each switch takes effect immediately (e.g. turn off confirmation, change layout to two rows).
+11. Full-screen app → notch panel hides; leave full screen → it returns.
+12. ⌘⇧4 screenshot while the shelf is open → shelf is not in the image (content protection).
+
+---
+
+## 6. Architecture
+
+```
+React UI (WKWebView)  ──invoke()──►  Tauri commands (src-tauri/src/commands.rs)
+        ▲                                   │
+        └──────── events (emit) ◄───────────┤
+                                            ▼
+                         app layer (state, ingest, shelf, notch, settings, tray, shortcuts,
+                                    license, export, updater, links, windows)
+                                            │
+                     ┌──────────────────────┴───────────────────────┐
+                     ▼                                              ▼
+        crates/core (pure Rust, unit-tested)          src-tauri/src/platform/macos (objc2 / AppKit / CG)
+        classify, sensitive, settings, store,         window, geometry, clipboard, input (paste),
+        crypto, capture, license, images, …           apps, feedback, secrets (Keychain)
+```
+
+Cargo workspace at the root: members `src-tauri` (crate `notchboard`, lib `notchboard_lib`) and `crates/core` (`notchboard-core`).
+
+### Windows (Tauri labels)
+| Label | What | Created |
+|---|---|---|
+| `notch` | 640×320 transparent, undecorated, always-on-top, all workspaces, skipTaskbar, focus false, acceptFirstMouse, contentProtected, starts hidden. URL `index.html#/notch` | `tauri.conf.json` |
+| `settings` | 800×580 normal window, `#/settings/<tab>` | `windows.rs::open_settings` |
+| `onboarding` | 600×500, not resizable, `#/onboarding` | `windows.rs::open_onboarding` (if `state.onboardingDone` is false) |
+
+Activation policy is `Accessory` (no Dock icon). `Info.plist` has `LSUIElement`. `macOSPrivateApi: true` (transparent window).
+Single-instance plugin: launching the app again opens Settings (needed when the menu bar icon is hidden).
+
+### Startup sequence (`lib.rs::run` → `setup`)
+1. Plugins: single-instance, autostart (LaunchAgent), global-shortcut (handler → `shortcuts::handle`), dialog, opener, updater, drag.
+2. Activation policy Accessory; resolve config/data/cache dirs; clear `cache/drag`.
+3. Load licence record from Keychain → compute `pro` (or dev override) → load + clamp settings → open Store.
+4. `app.manage(AppState { … })`.
+5. `settings::init_encryption` (load key, match the setting), `tray::create`.
+6. Notch window: `platform::setup_notch_window` (level, collection behaviour), click-through on.
+7. `notch::place` + `notch::watch` (geometry every 1 s, fullscreen check), `shelf::watch_hover`, `platform::start_clipboard_monitor`.
+8. `shortcuts::register_all`, `settings::apply`, hourly cleanup thread, `license::revalidate_if_needed`, `updater::auto_check`.
+9. Onboarding window if not done.
+`on_window_event`: notch window loses focus → `shelf::on_blur` (closes unless the UI is "interactive").
+
+---
+
+## 7. Every file and what it does
+
+### Root
+- `Cargo.toml` workspace + release profile. `package.json` (scripts: dev, build, tauri, test:core). `vite.config.ts` (port 1420 strict).
+- `index.html`, `public/app-icon.png` (used by About tab + favicon), `design/icon-source.png` (placeholder icon source).
+- `README.md` short readme. This `CLAUDE.md`.
+
+### `crates/core/src` (no macOS calls; all unit-tested)
+- `lib.rs` — modules + `now_ms()`.
+- `types.rs` — `Kind` (text, link, image, file, color, code, note, task), `RawClip` (what the monitor read),
+  `ConfirmKind` (+ sensitive, cleared, warning), `ConfirmPayload` (camelCase to UI), `Geometry`
+  (+ `for_screen`, `hover_zone`, `confirm_rect`, `shelf_rect`), constants WINDOW 640×320, PILL_W 180, SHELF 600×280, CONFIRM_W 360, CONFIRM_ROW_H 36.
+- `text.rs` — whitespace collapse, middle-truncate by grapheme, preview, counts.
+- `urlclean.rs` — strip `utm_*`, fbclid, gclid… (Pro "clean links").
+- `settings.rs` — the full `Settings` struct (serde camelCase, every field defaulted), `clamp(pro)` (ranges + resets Pro-only
+  values when not Pro), `FREE_MAX_ITEMS = 10`, `FREE_MAX_PINS = 3`, password-manager bundle list, `is_ignored_app`.
+- `sensitive.rs` — concealed pasteboard types (password managers), `detect()`: private keys, API keys (Stripe `sk_/rk_live|test`,
+  AWS `AKIA…`, GitHub `ghp_/github_pat_`, Slack `xox?-`, Google `AIza…`, OpenAI/Anthropic `sk-proj-` / `sk-ant-…`), JWT,
+  OTP (6–8 digits; 4–5 only from Messages/Mail), cards (Luhn), Aadhaar (Verhoeff, first digit 2–9), PAN, optional entropy.
+- `classify.rs` — order: files → image → single http(s) URL → colour → code heuristic → text.
+- `confirm.rs` — builds confirmation labels (`for_item`, `sensitive`, `simple`, `cleared`), preview 40 chars.
+- `pipeline.rs` — `process(raw, settings) → Ignore | Sensitive(kind) | Item(Classified)`.
+- `images.rs` — PNG + 240 px thumbnail, downscale > 4000 px or > 10 MB unless "keep originals"; 64 px app icons.
+- `crypto.rs` — AES-256-GCM `Cipher` (nonce ‖ ciphertext).
+- `capture.rs` — capture parser (`t `, `n `, `l ` prefixes, `#tags`, trailing ` !` pins, multi-line kept).
+- `markdown.rs` — Markdown export line format + append, `~` expansion.
+- `license.rs` — `LicenseRecord` (key, instance_id, email, product, status, last_ok_at), `is_active` (30-day grace),
+  `needs_revalidation` (7 days), `key_hint`, `status() → LicenseStatus` sent to the UI.
+- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`; `user_version` 1.
+  Insert with dedupe (content hash), list with filters/search (search done in Rust over ≤5000 rows), pins with limit + order,
+  collections, tasks done, link titles, cleanup (retention + max items; pinned/notes/tasks never auto-removed; expired hidden),
+  clear (keep pinned), re-encrypt, JSON export/import. Text > 1 MB goes to a file.
+
+### `src-tauri/src` (app layer)
+- `main.rs` → `notchboard_lib::run()`. `lib.rs` — plugins, setup, handlers list, hourly cleanup.
+- `state.rs` — `AppState`: settings (RwLock), paths, geometry, own-write change counts (so our own clipboard writes are
+  not re-ingested), store (Mutex), licence, dev_pro, `ShelfState`, fullscreen-hidden flag, shortcut map + errors.
+  `is_pro()`, `dev_pro_override()` (debug + `NOTCHBOARD_DEV_PRO=1`).
+- `ingest.rs` — what happens on a copy: pipeline → sensitive handling (store masked/with expiry unless "don't store" or a
+  password-manager copy; confirm; schedule auto-clear) or normal item (images processed, source icon cached, insert,
+  cleanup, `items:changed`, tray refresh, optional link-title fetch). `emit_confirm` (+ sound/haptics), `write_item`
+  (puts an item back on the clipboard honouring plain-text/trim settings), `warn`, `ClipWrite`.
+- `shelf.rs` — open/close/toggle, `Via` (hover, hotkey, capture, tray, click), focus hand-back, `on_blur`, hover watcher thread.
+- `notch.rs` — `place` (size/position from geometry, display mode), `watch` (re-place every second, fullscreen hide/show).
+- `settings.rs` — load/save (atomic write), `update()` (clamp, save, side effects: encryption toggle, shortcuts, cleanup,
+  placement, `apply()`), `reclamp` (after licence change), `apply` (content protection, show/hide, tray visibility, autostart —
+  release builds only), encryption key management + background re-encrypt.
+- `shortcuts.rs` — `Action` (ToggleShelf, Capture, Pause, PasteLast), register from settings, report errors.
+- `tray.rs` — menu: Open Shelf, Quick Capture, Pause/Resume, Recent ▸ (last 5, click copies), Clear History… (dialog),
+  Settings…, Check for Updates…, Unlock Pro… (hidden when Pro), Quit. `refresh()` rebuilds it.
+- `windows.rs` — open Settings (tab) / Onboarding windows.
+- `commands.rs` — all `#[tauri::command]`s (list in §8).
+- `license.rs` — LemonSqueezy calls, Keychain record, `turn_on_pro_defaults` (search, collections, 500 items on activation).
+- `export.rs` — capture export: Markdown, Notes and Reminders via `osascript`, Notion API (token in Keychain, finds the title
+  property, fills `Tags` multi-select and `Type` select if present).
+- `updater.rs` — check/install, daily auto-check emitting `update:available`.
+- `links.rs` — fetch `<title>` for links (only if enabled).
+- `platform/mod.rs` picks `macos/` or `fallback.rs` (stubs so Linux compiles).
+- `platform/macos/window.rs` — window level + collection behaviour. `geometry.rs` — NSScreen `safeAreaInsets` +
+  `auxiliaryTopLeftArea/RightArea` → notch rect; display mode; mouse location (caches primary screen height for coordinate flip).
+  `clipboard.rs` — monitor thread, reads types/text/URL/files/PNG-TIFF/RTF/HTML, concealed check, `accessBehavior` (macOS 15.4+,
+  guarded by `respondsToSelector`), write, schedule clear (only if changeCount unchanged). `input.rs` — Accessibility check/request
+  (`CGPreflightPostEventAccess`/`CGRequestPostEventAccess`), post ⌘V (keycode 9). `apps.rs` — frontmost pid, activate pid/self,
+  app icons, running apps, fullscreen detection (`CGWindowListCopyWindowInfo` bounds vs screen). `feedback.rs` — haptics + NSSound.
+  `secrets.rs` — Keychain get/set/delete.
+- `capabilities/default.json` (notch window: core + `drag:default`), `capabilities/settings.json` (settings + onboarding:
+  core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle, updater placeholder.
+
+### `src` (React UI)
+- `main.tsx` — routes by hash: `#/notch` (default), `#/settings/<tab>`, `#/onboarding`; adds `window-<route>` body class.
+- `lib/types.ts` (TS mirror of Rust types/settings), `lib/api.ts` (one function per command; uses mock in browser),
+  `lib/events.ts` (typed listeners), `lib/bus.ts` (in-page event bus for the mock + settings tab jumps),
+  `lib/mock.ts` (in-memory backend + `DEFAULT_SETTINGS`, used by browser preview and Shortcuts "Reset"),
+  `lib/hooks.ts` (`useSettings`, `useLicense`, `useTick`), `lib/format.ts` (ages, bytes, shortcut labels, accelerator from key event),
+  `lib/tauri.ts` (`isTauri`). `components/icons.tsx`. `styles/globals.css` (Tailwind 4, dark-mode variant = system).
+- `windows/notch/NotchApp.tsx` — state: settings, licence, geometry, confirmation, shelf (via/count), fullscreen, badge.
+  `NotchShape.tsx` — the animated black shape (idle = notch size, confirm = 360×(notch+36), shelf = 600×(notch+280)), themes,
+  pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
+  virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
+  keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
+  masked sensitive reveal (5 s). `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+- `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
+  Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
+  `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
+- `windows/onboarding/OnboardingApp.tsx` — 4 steps: Welcome animation → Try it (`copy_text`) → Permissions → Choose features.
+
+---
+
+## 8. Commands and events (UI ↔ Rust contract)
+
+Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are plain strings; special codes the UI handles:
+`no_accessibility`, `pin_limit`, `pro_required`.
+
+```
+settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
+items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, copy_item(id, plain?), paste_item(id, plain?),
+              paste_index(index), delete_item, pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
+              toggle_task, clear_history(keepPinned), capture(text), copy_text(text), copy_file_path(id)
+collections:  get_collections, save_collection(collection; empty id = new), delete_collection
+drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, reveal_item
+shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
+permissions:  check_permissions → {accessibility, clipboard: granted|ask|denied|default}, request_accessibility,
+              open_system_settings(accessibility|automation|clipboard), running_apps
+licence:      license_status, license_activate(key), license_deactivate, open_buy_page
+export:       set_notion_token(token; empty clears), has_notion_token, test_export, export_history(path), import_history(path)
+app:          open_settings(tab?), check_update, install_update
+```
+Filters: `all text link image file code notes pinned` (`notes` = notes + tasks).
+
+Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
+`geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
+`update:available`, and `settings:tab` (to the settings window only).
+
+---
+
+## 9. Settings (all switches) — defaults, Free vs Pro
+
+Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the source of truth; `src/lib/mock.ts`
+`DEFAULT_SETTINGS` mirrors it — keep both in sync when adding a setting (and `src/lib/types.ts`).
+
+| Section | Settings (default) |
+|---|---|
+| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), autoCheckUpdates (true) |
+| notch | enabled (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#0A84FF", Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
+| confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
+| history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true) |
+| capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown" \| "notion", Pro), markdownPath ("~/Documents/Notchboard.md"), notionDatabaseId, remindersList, copyAfterCapture (false) |
+| privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), encryptHistory (Pro) |
+| shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off) |
+| state | paused, onboardingDone, lastSeenAt (badge) |
+
+Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.
+On activation, search + collections are switched on and history goes to 500 items.
+
+---
+
+## 10. Keyboard
+
+Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
+In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
+setting; numbers show while ⌘ is held) · Space preview · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
+Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
+Mouse: click copy, ⌘-click paste, ⌥-click plain, right-click menu, drag out.
+
+---
+
+## 11. Deliberate differences from the original spec
+
+- No hover-1-second preview popover on cards (no room in the 320 px window) → Space / right-click → Preview instead.
+- Pins are reordered with ⌘←/⌘→, not drag-and-drop (mouse drag is used for native drag-out).
+- Display "all" = the shelf follows the screen with the pointer; not one window per screen.
+- Text and links are dragged with the native drag plugin too (spec said HTML5 drag).
+- Language setting has only System/English for now (no translations exist).
+
+---
+
+## 12. Known risks to check first on the Mac
+
+1. **Window above the menu bar**: level 25 + transparent window. If macOS pushes it below the menu bar, look at
+   `platform/macos/window.rs` (try NSStatusWindowLevel 25 vs higher, `setHidesOnDeactivate(false)`).
+2. **Notch geometry/coordinates**: AppKit uses bottom-left origin; Tauri logical positions use top-left. Mouse location is
+   flipped with the cached primary screen height in `geometry.rs`. External monitors and scaled resolutions need testing.
+3. **Focus**: the shelf activates our app for keyboard input and hands focus back to `prev_pid` on close. Watch for the
+   previous app not regaining focus, or the shelf closing immediately on open (`on_blur` race).
+4. **Clipboard privacy prompt** (newer macOS): `accessBehavior` handled if available; onboarding links to System Settings.
+   The `Privacy_Pasteboard` System Settings URL is a guess — verify it opens the right pane.
+5. **Paste**: needs Accessibility; in dev, the permission is granted to the terminal/binary that runs it, and must be
+   re-granted after rebuilding a signed app.
+6. **Drag plugin**: `startDrag` with text items (`types: public.utf8-plain-text`, `public.url`) — verify it works; fall back to
+   file drag (write a .txt) if not.
+7. **Content protection**: `set_content_protected` hides from ⌘⇧4 and most recorders, but not all (test Zoom/Meet/QuickTime).
+8. **Global shortcut ⌥Space** may clash with other apps (Raycast/Alfred). Errors are shown in Settings → Shortcuts.
+9. `osascript` exports trigger Automation permission prompts the first time (Notes/Reminders).
+10. Updater plugin is configured with a placeholder pubkey/endpoint: "Check for updates" will fail until real ones are set
+    (startup must still work — if it doesn't, that's the first thing to fix).
+
+---
+
+## 13. Before release (placeholders)
+
+- `src-tauri/src/license.rs`: `EXPECTED_PRODUCT_ID` (None = accept any LemonSqueezy key — must be set!) and `BUY_URL`.
+- `src-tauri/tauri.conf.json`: updater `pubkey` + `endpoints` (`npx tauri signer generate`), `bundle.createUpdaterArtifacts: true`,
+  Developer ID signing identity + notarization (Apple ID / team / app-specific password via env vars, never committed).
+- About tab support email (`support@notchboard.app` is a placeholder), real icon (`design/icon-source.png` → `npx tauri icon design/icon-source.png -o src-tauri/icons`; keep `src-tauri/icons/tray.png` as a 44 px template image).
+- Name/domain availability check for "Notchboard".
+- Pre-sell validation idea: landing page + LemonSqueezy pre-order before heavy polish.
+
+---
+
+## 14. Ideas / next steps (not started)
+
+- Windows version later via the `platform` layer ("Notchboard Island" naming idea, ~$9–12).
+- Restore previous clipboard after paste (optional setting in the spec, not built).
+- Per-screen windows for "all displays".
+- Translations (the language setting exists).
+- Tests for the app layer are only manual; core logic is covered.
+
+---
+
+## 15. Notes from the Linux build session (useful gotchas)
+
+- Cross-check macOS code from Linux: `cargo check -p notchboard --target aarch64-apple-darwin` with a stub C compiler
+  (`CC_aarch64_apple_darwin` → script that writes an empty output file), needed only for objc2-exception-helper. On the Mac, just build normally.
+- Tauri plugin-dialog 2.9: `ask`/`confirm`/`message` all need the `dialog:allow-message` permission.
+- Updater plugin needs a `plugins.updater` section in `tauri.conf.json` or the app fails at startup.
+- `window.confirm` may not work in the Tauri macOS webview → use the dialog plugin (`ask`).
+- Vite 8: `build.minify` is a boolean (no esbuild).
+- reqwest 0.13 features: `json`, `rustls`, `form` (default features off).
+- Tray icon: use `icon_templated(...)` (old `icon_as_template` is deprecated).
+- The browser preview reads the route once: change `?x` in the URL to switch between `#/notch`, `#/settings`, `#/onboarding`.

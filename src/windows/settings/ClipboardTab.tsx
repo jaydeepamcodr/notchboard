@@ -1,0 +1,190 @@
+import { useEffect, useState } from "react";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import * as api from "../../lib/api";
+import { onCollectionsChanged, subscribeAll } from "../../lib/events";
+import { isTauri } from "../../lib/tauri";
+import type { Collection, Permissions } from "../../lib/types";
+import { Button, Row, Section, Select, SwitchRow, TextInput } from "./controls";
+import type { TabProps } from "./types";
+
+const SIZES = [10, 50, 100, 500, 1000, 5000, 0];
+const RETENTION = [1, 7, 30, 90, 365, 0];
+
+export default function ClipboardTab({ s, update, pro, perms }: TabProps & { perms: Permissions | null }) {
+  const h = s.history;
+  const off = !h.enabled;
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function clear(keepPinned: boolean) {
+    const what = keepPinned ? "everything except pinned items" : "everything, including pinned items";
+    const question = `Delete ${what} from your history?`;
+    const ok = isTauri ? await ask(question, { title: "Clear History", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" }) : window.confirm(question);
+    if (!ok) return;
+    const n = await api.clearHistory(keepPinned);
+    setMsg(`Deleted ${n} items.`);
+  }
+
+  async function backup() {
+    if (!isTauri) return setMsg("Export works in the Mac app.");
+    const path = await saveDialog({ defaultPath: "Notchboard-backup.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    if (!path) return;
+    try {
+      await api.exportHistory(path);
+      setMsg("Backup saved.");
+    } catch (e) {
+      setMsg(api.errorText(e));
+    }
+  }
+
+  async function restore() {
+    if (!isTauri) return setMsg("Import works in the Mac app.");
+    const path = await openDialog({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+    if (!path || Array.isArray(path)) return;
+    try {
+      const n = await api.importHistory(path);
+      setMsg(`Imported ${n} items.`);
+    } catch (e) {
+      setMsg(api.errorText(e));
+    }
+  }
+
+  return (
+    <>
+      <Section title="History">
+        <SwitchRow label="Keep a clipboard history" hint="When off, copies are still confirmed but nothing is saved." checked={h.enabled} onChange={(v) => update((d) => void (d.history.enabled = v))} />
+        <Row label="Keep up to" pro locked={!pro} disabled={off} hint={pro ? undefined : "Free keeps the last 10 items."}>
+          <Select
+            value={pro ? h.maxItems : 10}
+            disabled={off || !pro}
+            options={SIZES.map((n) => ({ value: n, label: n === 0 ? "Unlimited" : `${n} items` }))}
+            onChange={(v) => update((d) => void (d.history.maxItems = v))}
+          />
+        </Row>
+        <Row label="Delete items older than" disabled={off} hint="Pinned items, notes and tasks are never deleted automatically.">
+          <Select
+            value={h.retentionDays}
+            disabled={off}
+            options={RETENTION.map((n) => ({ value: n, label: n === 0 ? "Never" : n === 1 ? "1 day" : `${n} days` }))}
+            onChange={(v) => update((d) => void (d.history.retentionDays = v))}
+          />
+        </Row>
+        <SwitchRow label="Remove duplicates" hint="Copying the same thing again moves it to the front." checked={h.dedupe} disabled={off} onChange={(v) => update((d) => void (d.history.dedupe = v))} />
+        <SwitchRow label="Close the shelf after copying an item" checked={h.closeShelfOnCopy} disabled={off} onChange={(v) => update((d) => void (d.history.closeShelfOnCopy = v))} />
+      </Section>
+
+      <Section title="What to save">
+        <SwitchRow label="Images" checked={h.saveImages} disabled={off} onChange={(v) => update((d) => void (d.history.saveImages = v))} />
+        <SwitchRow label="Keep full-size images" hint="Otherwise large images are scaled down to save space." pro locked={!pro} checked={h.keepOriginalImages} disabled={off || !h.saveImages} onChange={(v) => update((d) => void (d.history.keepOriginalImages = v))} />
+        <SwitchRow label="Files copied in Finder" checked={h.saveFiles} disabled={off} onChange={(v) => update((d) => void (d.history.saveFiles = v))} />
+        <SwitchRow label="Formatting (rich text)" pro locked={!pro} checked={h.saveRichText} disabled={off} onChange={(v) => update((d) => void (d.history.saveRichText = v))} />
+        <SwitchRow label="Fetch page titles for links" hint="Notchboard downloads the page title once. Turn off to keep everything offline." checked={h.fetchLinkTitles} disabled={off} onChange={(v) => update((d) => void (d.history.fetchLinkTitles = v))} />
+      </Section>
+
+      <Section title="Organise">
+        <SwitchRow label="Pins" hint={pro ? undefined : "Free keeps up to 3 pins."} checked={h.pinsEnabled} disabled={off} onChange={(v) => update((d) => void (d.history.pinsEnabled = v))} />
+        <SwitchRow label="Search" pro locked={!pro} checked={h.search} disabled={off} onChange={(v) => update((d) => void (d.history.search = v))} />
+        <SwitchRow label="Collections" hint="Group items, e.g. per client. Capture with #name adds to a collection." pro locked={!pro} checked={h.collections} disabled={off} onChange={(v) => update((d) => void (d.history.collections = v))} />
+        {pro && h.collections && !off && <Collections />}
+      </Section>
+
+      <Section title="Pasting">
+        <SwitchRow
+          label="Paste the first nine items with ⌘1–9"
+          hint={
+            perms && !perms.accessibility ? (
+              <span>
+                Needs Accessibility permission.{" "}
+                <button className="text-[#0A84FF] hover:underline" onClick={() => void api.requestAccessibility()}>
+                  Allow…
+                </button>
+              </span>
+            ) : (
+              "Works while the shelf is open."
+            )
+          }
+          pro
+          locked={!pro}
+          checked={h.numberPaste}
+          disabled={off}
+          onChange={(v) => update((d) => void (d.history.numberPaste = v))}
+        />
+        <SwitchRow label="Paste as plain text by default" pro locked={!pro} checked={h.plainTextDefault} disabled={off} onChange={(v) => update((d) => void (d.history.plainTextDefault = v))} />
+        <SwitchRow label="Remove tracking from links" hint="Strips utm_*, fbclid, gclid and similar." pro locked={!pro} checked={h.cleanUrls} disabled={off} onChange={(v) => update((d) => void (d.history.cleanUrls = v))} />
+        <SwitchRow label="Trim spaces around text" pro locked={!pro} checked={h.trimWhitespace} disabled={off} onChange={(v) => update((d) => void (d.history.trimWhitespace = v))} />
+      </Section>
+
+      <Section title="Data" note={msg}>
+        <Row label="Clear history">
+          <Button kind="danger" onClick={() => void clear(true)}>
+            Keep pinned
+          </Button>
+          <Button kind="danger" onClick={() => void clear(false)}>
+            Delete all
+          </Button>
+        </Row>
+        <Row label="Backup" pro locked={!pro} hint="Export or import the whole history as a JSON file.">
+          <Button disabled={!pro} onClick={() => void backup()}>
+            Export…
+          </Button>
+          <Button disabled={!pro} onClick={() => void restore()}>
+            Import…
+          </Button>
+        </Row>
+      </Section>
+    </>
+  );
+}
+
+function Collections() {
+  const [list, setList] = useState<Collection[]>([]);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const load = () => api.getCollections().then(setList);
+    void load();
+    return subscribeAll([onCollectionsChanged(() => void load())]);
+  }, []);
+
+  async function save(c: Collection) {
+    try {
+      setError(null);
+      await api.saveCollection(c);
+    } catch (e) {
+      setError(api.errorText(e));
+    }
+  }
+
+  return (
+    <div className="space-y-1.5 px-3.5 py-2.5">
+      {list.map((c) => (
+        <div key={c.id} className="flex items-center gap-2">
+          <TextInput width="w-12" value={c.emoji ?? ""} placeholder="🙂" onCommit={(v) => void save({ ...c, emoji: v.trim() || null })} />
+          <TextInput width="w-48" value={c.name} onCommit={(v) => void save({ ...c, name: v })} />
+          <Button kind="danger" onClick={() => void api.deleteCollection(c.id)}>
+            Delete
+          </Button>
+        </div>
+      ))}
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          void save({ id: "", name: name.trim(), emoji: null, sort: list.length }).then(() => setName(""));
+        }}
+      >
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="New collection name"
+          className="w-[248px] rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none dark:border-white/10 dark:bg-white/10"
+        />
+        <button type="submit" className="rounded-md bg-black/[0.06] px-2.5 py-1 text-[12px] font-medium hover:bg-black/10 dark:bg-white/10">
+          Add
+        </button>
+      </form>
+      {error && <p className="text-[11px] text-red-500">{error}</p>}
+    </div>
+  );
+}

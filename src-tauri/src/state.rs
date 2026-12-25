@@ -1,0 +1,65 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, RwLock};
+
+use notchboard_core::license::LicenseRecord;
+use notchboard_core::settings::Settings;
+use notchboard_core::store::Store;
+use notchboard_core::types::Geometry;
+
+use crate::shelf::ShelfState;
+use crate::shortcuts::Action;
+
+pub struct AppState {
+    pub settings: RwLock<Settings>,
+    pub settings_path: PathBuf,
+    pub cache_dir: PathBuf,
+    pub geometry: RwLock<Option<Geometry>>,
+    /// Clipboard change counts produced by Notchboard itself (writes, clears).
+    pub own_writes: Mutex<VecDeque<isize>>,
+    pub store: Mutex<Store>,
+    pub license: RwLock<Option<LicenseRecord>>,
+    pub dev_pro: bool,
+    pub shelf: ShelfState,
+    pub hidden_fullscreen: AtomicBool,
+    pub shortcuts: Mutex<HashMap<u32, Action>>,
+    pub shortcut_errors: Mutex<Vec<String>>,
+}
+
+impl AppState {
+    pub fn settings(&self) -> Settings {
+        self.settings.read().unwrap().clone()
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_pro(&self) -> bool {
+        let now = notchboard_core::now_ms();
+        self.dev_pro || self.license.read().unwrap().as_ref().is_some_and(|r| r.is_active(now))
+    }
+
+    pub fn record_own_write(&self, change_count: isize) {
+        let mut w = self.own_writes.lock().unwrap();
+        if w.len() == 20 {
+            w.pop_front();
+        }
+        w.push_back(change_count);
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn is_own_write(&self, change_count: isize) -> bool {
+        self.own_writes.lock().unwrap().contains(&change_count)
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden_fullscreen.load(Ordering::Relaxed)
+    }
+}
+
+/// Debug builds can unlock Pro with NOTCHBOARD_DEV_PRO=1 for testing.
+pub fn dev_pro_override() -> bool {
+    cfg!(debug_assertions) && std::env::var("NOTCHBOARD_DEV_PRO").is_ok_and(|v| v == "1")
+}

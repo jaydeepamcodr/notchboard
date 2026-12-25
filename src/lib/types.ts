@@ -1,0 +1,217 @@
+export type Kind = "text" | "link" | "image" | "file" | "color" | "code" | "note" | "task";
+export type ConfirmKind = Kind | "sensitive" | "cleared" | "warning";
+
+export interface ConfirmPayload {
+  kind: ConfirmKind;
+  label: string;
+  preview?: string;
+  hex?: string;
+  sourceName?: string;
+  sourceBundle?: string;
+  clearsIn?: number;
+}
+
+/** Logical points. window* are screen coordinates; notch* are relative to the notch window. */
+export interface Geometry {
+  hasNotch: boolean;
+  screenX: number;
+  screenY: number;
+  screenW: number;
+  screenH: number;
+  notchX: number;
+  notchW: number;
+  notchH: number;
+  windowX: number;
+  windowY: number;
+  windowW: number;
+  windowH: number;
+  scale: number;
+}
+
+export interface Settings {
+  version: number;
+  general: {
+    launchAtLogin: boolean;
+    showMenuBarIcon: boolean;
+    sounds: boolean;
+    haptics: boolean;
+    language: string;
+    autoCheckUpdates: boolean;
+  };
+  notch: {
+    enabled: boolean;
+    openOnHover: boolean;
+    hoverDelayMs: number;
+    closeDelayMs: number;
+    showBadge: boolean;
+    hideInFullscreen: boolean;
+    externalDisplays: boolean;
+    display: "builtin" | "main" | "all";
+    theme: "dark" | "glass" | "color";
+    accentColor: string;
+    animation: "spring" | "fade" | "minimal";
+    layout: "row" | "grid";
+  };
+  confirm: {
+    enabled: boolean;
+    showPreview: boolean;
+    durationMs: number;
+    showSourceIcon: boolean;
+    confirmOwnCopies: boolean;
+    sound: "none" | "pop" | "tick";
+  };
+  history: {
+    enabled: boolean;
+    maxItems: number;
+    retentionDays: number;
+    saveImages: boolean;
+    keepOriginalImages: boolean;
+    saveFiles: boolean;
+    saveRichText: boolean;
+    dedupe: boolean;
+    pinsEnabled: boolean;
+    collections: boolean;
+    search: boolean;
+    numberPaste: boolean;
+    plainTextDefault: boolean;
+    cleanUrls: boolean;
+    trimWhitespace: boolean;
+    fetchLinkTitles: boolean;
+    closeShelfOnCopy: boolean;
+  };
+  capture: {
+    enabled: boolean;
+    inShelf: boolean;
+    hotkeyEnabled: boolean;
+    prefixes: boolean;
+    export: "none" | "notes" | "reminders" | "markdown" | "notion";
+    markdownPath: string;
+    notionDatabaseId: string;
+    remindersList: string;
+    copyAfterCapture: boolean;
+  };
+  privacy: {
+    detectSensitive: boolean;
+    ignorePasswordManagers: boolean;
+    sensitiveMode: "dont_store" | "masked" | "expiry";
+    maskedExpirySec: number;
+    autoClear: boolean;
+    autoClearSec: number;
+    ignoreApps: string[];
+    patterns: {
+      otp: boolean;
+      card: boolean;
+      pan: boolean;
+      aadhaar: boolean;
+      apiKeys: boolean;
+      jwt: boolean;
+      privateKey: boolean;
+      entropy: boolean;
+    };
+    hideFromCapture: boolean;
+    encryptHistory: boolean;
+  };
+  shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string };
+  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number };
+}
+
+export interface Meta {
+  chars?: number;
+  lines?: number;
+  domain?: string;
+  hex?: string;
+  width?: number;
+  height?: number;
+  size?: number;
+  title?: string;
+  large?: boolean;
+}
+
+export interface FileInfo {
+  path: string;
+  name: string;
+  exists: boolean;
+}
+
+export interface Item {
+  id: string;
+  kind: Kind;
+  preview: string;
+  snippet: string;
+  meta: Meta;
+  thumb?: string;
+  files: FileInfo[];
+  sourceName?: string;
+  sourceBundle?: string;
+  sourceIcon?: string;
+  createdAt: number;
+  lastUsedAt: number;
+  useCount: number;
+  pinned: boolean;
+  sensitive: boolean;
+  expiresAt?: number;
+  done: boolean;
+  tags: string[];
+  collectionId?: string;
+}
+
+export type Filter = "all" | "text" | "link" | "image" | "file" | "code" | "notes" | "pinned";
+
+export interface ListQuery {
+  filter: Filter;
+  query?: string;
+  collectionId?: string;
+  limit: number;
+  offset: number;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  emoji?: string | null;
+  sort: number;
+}
+
+export interface LicenseStatus {
+  valid: boolean;
+  plan: "free" | "pro";
+  email?: string;
+  keyHint?: string;
+  needsReconnect: boolean;
+  devOverride: boolean;
+}
+
+export interface Permissions {
+  accessibility: boolean;
+  clipboard: "granted" | "ask" | "denied" | "default";
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  version?: string;
+  notes?: string;
+}
+
+export interface AppInfo {
+  version: string;
+  pro: boolean;
+  dataDir: string;
+}
+
+export interface DragPayload {
+  paths: string[];
+  icon: string;
+  text?: string;
+}
+
+export interface FullView {
+  text?: string;
+  image?: string;
+}
+
+export interface RunningApp {
+  bundle: string;
+  name: string;
+}
+
+export type OpenVia = "hover" | "hotkey" | "capture" | "tray" | "click";

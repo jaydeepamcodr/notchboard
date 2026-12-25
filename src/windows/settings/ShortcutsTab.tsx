@@ -1,0 +1,66 @@
+import { useEffect, useState } from "react";
+import * as api from "../../lib/api";
+import { onShortcutErrors, subscribeAll } from "../../lib/events";
+import { DEFAULT_SETTINGS } from "../../lib/mock";
+import type { Settings } from "../../lib/types";
+import { Row, Section, ShortcutRecorder } from "./controls";
+import type { TabProps } from "./types";
+
+type Key = keyof Settings["shortcuts"];
+const ROWS: { key: Key; label: string; hint?: string }[] = [
+  { key: "toggleShelf", label: "Open or close the shelf" },
+  { key: "capture", label: "Quick capture", hint: "Opens the shelf with the note field focused." },
+  { key: "pause", label: "Pause or resume recording" },
+  { key: "pasteLast", label: "Paste the last item", hint: "Needs Accessibility permission." },
+];
+
+const SHELF_KEYS: [string, string][] = [
+  ["← → ↑ ↓", "Move between cards"],
+  ["↩", "Copy"],
+  ["⌘↩", "Paste into the previous app"],
+  ["⌥↩", "Copy as plain text"],
+  ["⌘1–9", "Paste item 1–9 (Pro)"],
+  ["Space", "Preview"],
+  ["⌘P", "Pin or unpin"],
+  ["⌘← ⌘→", "Move a pinned card"],
+  ["⌫", "Delete"],
+  ["⌘F", "Search (Pro)"],
+  ["Tab", "Switch between note field and cards"],
+  ["Esc", "Clear search, then close"],
+];
+
+export default function ShortcutsTab({ s, update }: TabProps) {
+  const [errors, setErrors] = useState<string[]>([]);
+  useEffect(() => {
+    api.shortcutErrors().then(setErrors);
+    return subscribeAll([onShortcutErrors(setErrors)]);
+  }, []);
+
+  return (
+    <>
+      <Section
+        title="Global shortcuts"
+        note={
+          errors.length > 0 ? (
+            <span className="text-red-500">Some shortcuts could not be registered (another app may use them): {errors.join("; ")}</span>
+          ) : (
+            "Click a shortcut and press the new keys. Backspace clears it, Esc cancels."
+          )
+        }
+      >
+        {ROWS.map((r) => (
+          <Row key={r.key} label={r.label} hint={r.hint}>
+            <ShortcutRecorder value={s.shortcuts[r.key]} fallback={DEFAULT_SETTINGS.shortcuts[r.key]} onChange={(v) => update((d) => void (d.shortcuts[r.key] = v))} />
+          </Row>
+        ))}
+      </Section>
+      <Section title="Inside the shelf">
+        {SHELF_KEYS.map(([k, label]) => (
+          <Row key={k} label={label}>
+            <kbd className="rounded bg-black/[0.06] px-1.5 py-0.5 font-sans text-[11px] dark:bg-white/10">{k}</kbd>
+          </Row>
+        ))}
+      </Section>
+    </>
+  );
+}

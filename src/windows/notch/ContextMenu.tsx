@@ -1,0 +1,111 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Collection, Item } from "../../lib/types";
+
+export type MenuAction =
+  | "copy"
+  | "copyPlain"
+  | "paste"
+  | "pastePlain"
+  | "pin"
+  | "preview"
+  | "openLink"
+  | "reveal"
+  | "copyPath"
+  | "delete"
+  | { collection: string | null };
+
+interface Props {
+  item: Item;
+  x: number;
+  y: number;
+  pro: boolean;
+  pinsEnabled: boolean;
+  collections: Collection[] | null;
+  onAction: (a: MenuAction) => void;
+  onClose: () => void;
+}
+
+export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, onAction, onClose }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  const [sub, setSub] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const box = el.offsetParent as HTMLElement | null;
+    const maxW = box?.clientWidth ?? window.innerWidth;
+    const maxH = box?.clientHeight ?? window.innerHeight;
+    setPos({
+      x: Math.max(4, Math.min(x, maxW - el.offsetWidth - 4)),
+      y: Math.max(4, Math.min(y, maxH - el.offsetHeight - 4)),
+    });
+  }, [x, y]);
+
+  useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("mousedown", away, true);
+    return () => window.removeEventListener("mousedown", away, true);
+  }, [onClose]);
+
+  const files = item.kind === "file" || item.kind === "image";
+  const text = !files && item.kind !== "color";
+
+  const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean } = {}) => (
+    <button
+      key={label}
+      disabled={opts.disabled}
+      className={`flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${
+        opts.danger ? "hover:bg-red-500/80" : "hover:bg-[var(--accent)]"
+      }`}
+      onMouseEnter={() => setSub(false)}
+      onClick={() => {
+        onAction(a);
+        onClose();
+      }}
+    >
+      {label}
+      {opts.hint && <span className="ml-auto pl-4 text-white/40">{opts.hint}</span>}
+    </button>
+  );
+  const sep = (k: string) => <div key={k} className="my-0.5 h-px bg-white/10" />;
+
+  return (
+    <div
+      ref={ref}
+      className="absolute z-50 min-w-[180px] rounded-lg border border-white/10 bg-[#232326]/95 p-1 text-[12px] text-white shadow-2xl"
+      style={{ left: pos.x, top: pos.y }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {entry("Copy", "copy", { hint: "↩" })}
+      {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩" })}
+      {entry("Paste", "paste", { hint: "⌘↩" })}
+      {text && entry("Paste as Plain Text", "pastePlain")}
+      {sep("s1")}
+      {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
+      {collections && (
+        <div className="relative" onMouseEnter={() => setSub(true)}>
+          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] disabled:opacity-40">
+            Add to Collection {pro ? "" : "(Pro)"}
+            <span className="ml-auto pl-4 text-white/40">▸</span>
+          </button>
+          {sub && pro && (
+            <div className={`absolute top-0 ${pos.x > 300 ? "right-full mr-1" : "left-full ml-1"} min-w-[150px] rounded-lg border border-white/10 bg-[#232326] p-1 shadow-2xl`}>
+              {item.collectionId && entry("Remove from collection", { collection: null })}
+              {collections.length === 0 && <div className="px-2 py-1 text-white/40">No collections yet</div>}
+              {collections.map((c) => entry(`${c.emoji ?? ""} ${c.name}`.trim(), { collection: c.id }, { disabled: c.id === item.collectionId }))}
+            </div>
+          )}
+        </div>
+      )}
+      {entry("Preview", "preview", { hint: "Space" })}
+      {item.kind === "link" && entry("Open Link", "openLink")}
+      {files && entry("Show in Finder", "reveal")}
+      {item.kind === "file" && entry("Copy File Path", "copyPath")}
+      {sep("s2")}
+      {entry("Delete", "delete", { danger: true, hint: "⌫" })}
+    </div>
+  );
+}

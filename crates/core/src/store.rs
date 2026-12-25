@@ -1,0 +1,1265 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::crypto::Cipher;
+use crate::text;
+use crate::types::Kind;
+
+pub const LARGE_TEXT: usize = 1024 * 1024;
+const COLUMN_TEXT_MAX: usize = 2048;
+const SNIPPET_LEN: usize = 300;
+const PREVIEW_LEN: usize = 60;
+const SEARCH_SCAN_MAX: usize = 5000;
+const DIRS: [&str; 4] = ["images", "thumbs", "rich", "text"];
+
+#[derive(Debug)]
+pub enum StoreError {
+    Sql(rusqlite::Error),
+    Io(std::io::Error),
+    Other(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::Sql(e) => write!(f, "database error: {e}"),
+            StoreError::Io(e) => write!(f, "file error: {e}"),
+            StoreError::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Sql(e)
+    }
+}
+impl From<std::io::Error> for StoreError {
+    fn from(e: std::io::Error) -> Self {
+        StoreError::Io(e)
+    }
+}
+impl From<serde_json::Error> for StoreError {
+    fn from(e: serde_json::Error) -> Self {
+        StoreError::Other(e.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chars: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub large: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewItem {
+    pub kind: Option<Kind>,
+    pub text: Option<String>,
+    pub rtf: Option<Vec<u8>>,
+    pub html: Option<String>,
+    pub image_png: Option<Vec<u8>>,
+    pub thumb_png: Option<Vec<u8>>,
+    pub files: Vec<String>,
+    pub meta: Meta,
+    pub source_bundle: Option<String>,
+    pub source_name: Option<String>,
+    pub sensitive: bool,
+    pub expires_at: Option<i64>,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub collection_id: Option<String>,
+    /// Content hash used for duplicate detection; see [`hash_content`].
+    pub hash: String,
+}
+
+pub fn hash_content(kind: Kind, text: Option<&str>, files: &[String], image: Option<&[u8]>) -> String {
+    let mut h = Sha256::new();
+    h.update(format!("{kind:?}").as_bytes());
+    if let Some(t) = text {
+        h.update(t.as_bytes());
+    }
+    for f in files {
+        h.update(f.as_bytes());
+        h.update([0]);
+    }
+    if let Some(i) = image {
+        h.update(i);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub path: String,
+    pub name: String,
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub kind: Kind,
+    pub preview: String,
+    pub snippet: String,
+    pub meta: Meta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
+    pub files: Vec<FileInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_bundle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_icon: Option<String>,
+    pub created_at: i64,
+    pub last_used_at: i64,
+    pub use_count: i64,
+    pub pinned: bool,
+    pub sensitive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    pub done: bool,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection_id: Option<String>,
+}
+
+/// Everything needed to put an item back on the clipboard or drag it.
+#[derive(Debug, Clone)]
+pub struct Full {
+    pub item: Item,
+    pub text: Option<String>,
+    pub rtf: Option<Vec<u8>>,
+    pub html: Option<String>,
+    pub image_png: Option<Vec<u8>>,
+    /// Path of the stored PNG when it is not encrypted (usable for drag-out directly).
+    pub image_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ListQuery {
+    pub filter: String,
+    pub query: Option<String>,
+    pub collection_id: Option<String>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    pub emoji: Option<String>,
+    pub sort: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inserted {
+    pub id: String,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinResult {
+    Ok,
+    LimitReached,
+    NotFound,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupItem {
+    kind: Kind,
+    text: Option<String>,
+    meta: Meta,
+    source_bundle: Option<String>,
+    source_name: Option<String>,
+    created_at: i64,
+    pinned: bool,
+    done: bool,
+    tags: Vec<String>,
+    collection: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Backup {
+    version: u32,
+    collections: Vec<Collection>,
+    items: Vec<BackupItem>,
+}
+
+pub struct Store {
+    conn: Connection,
+    dir: PathBuf,
+    cipher: Option<Cipher>,
+}
+
+struct RawRow {
+    id: String,
+    kind: String,
+    text: Option<String>,
+    text_path: Option<String>,
+    rtf_path: Option<String>,
+    html_path: Option<String>,
+    image_path: Option<String>,
+    thumb_path: Option<String>,
+    files_json: Option<String>,
+    meta_json: Option<String>,
+    source_bundle: Option<String>,
+    source_name: Option<String>,
+    created_at: i64,
+    last_used_at: i64,
+    use_count: i64,
+    pinned: bool,
+    sensitive: bool,
+    expires_at: Option<i64>,
+    done: bool,
+    tags_json: Option<String>,
+    collection_id: Option<String>,
+    enc: bool,
+}
+
+const COLUMNS: &str = "id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json, meta_json, \
+    source_bundle, source_name, created_at, last_used_at, use_count, pinned, sensitive, expires_at, done, tags_json, \
+    collection_id, enc";
+
+fn raw_row(r: &Row) -> rusqlite::Result<RawRow> {
+    Ok(RawRow {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        text: r.get(2)?,
+        text_path: r.get(3)?,
+        rtf_path: r.get(4)?,
+        html_path: r.get(5)?,
+        image_path: r.get(6)?,
+        thumb_path: r.get(7)?,
+        files_json: r.get(8)?,
+        meta_json: r.get(9)?,
+        source_bundle: r.get(10)?,
+        source_name: r.get(11)?,
+        created_at: r.get(12)?,
+        last_used_at: r.get(13)?,
+        use_count: r.get(14)?,
+        pinned: r.get(15)?,
+        sensitive: r.get(16)?,
+        expires_at: r.get(17)?,
+        done: r.get(18)?,
+        tags_json: r.get(19)?,
+        collection_id: r.get(20)?,
+        enc: r.get(21)?,
+    })
+}
+
+fn kind_str(k: Kind) -> &'static str {
+    match k {
+        Kind::Text => "text",
+        Kind::Link => "link",
+        Kind::Image => "image",
+        Kind::File => "file",
+        Kind::Color => "color",
+        Kind::Code => "code",
+        Kind::Note => "note",
+        Kind::Task => "task",
+    }
+}
+
+fn parse_kind(s: &str) -> Kind {
+    serde_json::from_value(serde_json::Value::String(s.to_string())).unwrap_or(Kind::Text)
+}
+
+fn b64() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::STANDARD
+}
+
+fn data_url(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", b64().encode(png))
+}
+
+fn file_name(p: &str) -> String {
+    Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string())
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => s[..i].to_string(),
+        None => s.to_string(),
+    }
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        fs::create_dir_all(dir)?;
+        for d in DIRS {
+            fs::create_dir_all(dir.join(d))?;
+        }
+        let conn = Connection::open(dir.join("notchboard.db"))?;
+        let store = Store { conn, dir: dir.to_path_buf(), cipher: None };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn set_cipher(&mut self, cipher: Option<Cipher>) {
+        self.cipher = cipher;
+    }
+
+    pub fn is_encrypting(&self) -> bool {
+        self.cipher.is_some()
+    }
+
+    fn migrate(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 1 {
+            self.conn.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS collections (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, emoji TEXT, sort INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS items (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    text TEXT, text_path TEXT, rtf_path TEXT, html_path TEXT,
+                    image_path TEXT, thumb_path TEXT,
+                    files_json TEXT, meta_json TEXT,
+                    source_bundle TEXT, source_name TEXT,
+                    created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL,
+                    use_count INTEGER NOT NULL DEFAULT 0,
+                    pinned INTEGER NOT NULL DEFAULT 0, pin_order INTEGER,
+                    sensitive INTEGER NOT NULL DEFAULT 0, expires_at INTEGER,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    tags_json TEXT,
+                    collection_id TEXT REFERENCES collections(id) ON DELETE SET NULL,
+                    enc INTEGER NOT NULL DEFAULT 0,
+                    hash TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_items_hash ON items(hash);
+                CREATE INDEX IF NOT EXISTS idx_items_recent ON items(pinned DESC, last_used_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_items_kind ON items(kind);
+                CREATE INDEX IF NOT EXISTS idx_items_exp ON items(expires_at);
+                CREATE TABLE IF NOT EXISTS app_icons (
+                    bundle TEXT PRIMARY KEY, png BLOB NOT NULL, updated_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 1;
+                COMMIT;",
+            )?;
+        }
+        Ok(())
+    }
+
+    // ---------- blobs ----------
+
+    fn rel(&self, sub: &str, id: &str, ext: &str) -> String {
+        format!("{sub}/{id}.{ext}")
+    }
+
+    fn write_blob(&self, rel: &str, data: &[u8]) -> Result<bool> {
+        let (bytes, enc) = match &self.cipher {
+            Some(c) => (c.encrypt(data), true),
+            None => (data.to_vec(), false),
+        };
+        fs::write(self.dir.join(rel), bytes)?;
+        Ok(enc)
+    }
+
+    fn read_blob(&self, rel: &str, enc: bool) -> Option<Vec<u8>> {
+        let bytes = fs::read(self.dir.join(rel)).ok()?;
+        if enc {
+            self.cipher.as_ref()?.decrypt(&bytes)
+        } else {
+            Some(bytes)
+        }
+    }
+
+    fn seal_text(&self, t: &str) -> String {
+        match &self.cipher {
+            Some(c) => b64().encode(c.encrypt(t.as_bytes())),
+            None => t.to_string(),
+        }
+    }
+
+    fn open_text(&self, stored: &str, enc: bool) -> Option<String> {
+        if !enc {
+            return Some(stored.to_string());
+        }
+        let bytes = b64().decode(stored).ok()?;
+        String::from_utf8(self.cipher.as_ref()?.decrypt(&bytes)?).ok()
+    }
+
+    // ---------- items ----------
+
+    pub fn insert(&self, n: NewItem, dedupe: bool, now: i64) -> Result<Inserted> {
+        let kind = n.kind.ok_or_else(|| StoreError::Other("item kind missing".into()))?;
+        let is_capture = matches!(kind, Kind::Note | Kind::Task);
+        if dedupe && !is_capture {
+            let existing: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM items WHERE hash = ?1 AND kind NOT IN ('note','task') LIMIT 1",
+                    params![n.hash],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = existing {
+                self.conn.execute(
+                    "UPDATE items SET last_used_at = ?2, source_bundle = COALESCE(?3, source_bundle),
+                     source_name = COALESCE(?4, source_name) WHERE id = ?1",
+                    params![id, now, n.source_bundle, n.source_name],
+                )?;
+                return Ok(Inserted { id, duplicate: true });
+            }
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let enc = self.cipher.is_some();
+        let mut meta = n.meta.clone();
+
+        let (text_col, text_path) = match n.text.as_deref() {
+            Some(t) if t.len() > LARGE_TEXT => {
+                let rel = self.rel("text", &id, "txt");
+                self.write_blob(&rel, t.as_bytes())?;
+                meta.large = Some(true);
+                (Some(self.seal_text(&truncate_chars(t, COLUMN_TEXT_MAX))), Some(rel))
+            }
+            Some(t) => (Some(self.seal_text(t)), None),
+            None => (None, None),
+        };
+        let blob = |sub: &str, ext: &str, data: Option<&[u8]>| -> Result<Option<String>> {
+            match data {
+                Some(d) => {
+                    let rel = self.rel(sub, &id, ext);
+                    self.write_blob(&rel, d)?;
+                    Ok(Some(rel))
+                }
+                None => Ok(None),
+            }
+        };
+        let rtf_path = blob("rich", "rtf", n.rtf.as_deref())?;
+        let html_path = blob("rich", "html", n.html.as_deref().map(str::as_bytes))?;
+        let image_path = blob("images", "png", n.image_png.as_deref())?;
+        let thumb_path = blob("thumbs", "png", n.thumb_png.as_deref())?;
+
+        let pin_order: Option<i64> = if n.pinned { Some(self.next_pin_order()?) } else { None };
+        self.conn.execute(
+            "INSERT INTO items (id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json,
+             meta_json, source_bundle, source_name, created_at, last_used_at, use_count, pinned, pin_order, sensitive,
+             expires_at, done, tags_json, collection_id, enc, hash)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,0,?14,?15,?16,?17,0,?18,?19,?20,?21)",
+            params![
+                id,
+                kind_str(kind),
+                text_col,
+                text_path,
+                rtf_path,
+                html_path,
+                image_path,
+                thumb_path,
+                serde_json::to_string(&n.files)?,
+                serde_json::to_string(&meta)?,
+                n.source_bundle,
+                n.source_name,
+                now,
+                n.pinned,
+                pin_order,
+                n.sensitive,
+                n.expires_at,
+                serde_json::to_string(&n.tags)?,
+                n.collection_id,
+                enc,
+                n.hash
+            ],
+        )?;
+        Ok(Inserted { id, duplicate: false })
+    }
+
+    fn next_pin_order(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COALESCE(MAX(pin_order), 0) + 1 FROM items", [], |r| r.get(0))?)
+    }
+
+    fn to_item(&self, r: &RawRow, icons: &mut HashMap<String, Option<String>>) -> Item {
+        let kind = parse_kind(&r.kind);
+        let text = r.text.as_deref().and_then(|t| self.open_text(t, r.enc)).unwrap_or_default();
+        let files: Vec<String> = r.files_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        let meta: Meta = r.meta_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        let files: Vec<FileInfo> = files
+            .iter()
+            .map(|p| FileInfo { path: p.clone(), name: file_name(p), exists: Path::new(p).exists() })
+            .collect();
+        let preview = match kind {
+            Kind::Image => match (meta.width, meta.height) {
+                (Some(w), Some(h)) => format!("{w}×{h}"),
+                _ => "Image".into(),
+            },
+            Kind::File => match files.len() {
+                1 => files[0].name.clone(),
+                n => format!("{n} files"),
+            },
+            Kind::Link => meta.title.clone().unwrap_or_else(|| text::truncate_middle(&text, PREVIEW_LEN)),
+            _ => text::preview(&text, PREVIEW_LEN),
+        };
+        let thumb = r
+            .thumb_path
+            .as_deref()
+            .and_then(|p| self.read_blob(p, r.enc))
+            .map(|png| data_url(&png));
+        let source_icon = r.source_bundle.as_ref().and_then(|b| {
+            icons
+                .entry(b.clone())
+                .or_insert_with(|| self.icon_get(b).ok().flatten().map(|png| data_url(&png)))
+                .clone()
+        });
+        Item {
+            id: r.id.clone(),
+            kind,
+            preview,
+            snippet: truncate_chars(&text, SNIPPET_LEN),
+            meta,
+            thumb,
+            files,
+            source_name: r.source_name.clone(),
+            source_bundle: r.source_bundle.clone(),
+            source_icon,
+            created_at: r.created_at,
+            last_used_at: r.last_used_at,
+            use_count: r.use_count,
+            pinned: r.pinned,
+            sensitive: r.sensitive,
+            expires_at: r.expires_at,
+            done: r.done,
+            tags: r.tags_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(),
+            collection_id: r.collection_id.clone(),
+        }
+    }
+
+    fn filter_sql(filter: &str) -> &'static str {
+        match filter {
+            "text" => " AND kind = 'text'",
+            "link" | "links" => " AND kind = 'link'",
+            "image" | "images" => " AND kind = 'image'",
+            "file" | "files" => " AND kind = 'file'",
+            "code" => " AND kind = 'code'",
+            "color" | "colors" => " AND kind = 'color'",
+            "notes" | "note" => " AND kind IN ('note','task')",
+            "pinned" => " AND pinned = 1",
+            _ => "",
+        }
+    }
+
+    pub fn list(&self, q: &ListQuery, now: i64) -> Result<Vec<Item>> {
+        let mut sql = format!(
+            "SELECT {COLUMNS} FROM items WHERE (expires_at IS NULL OR expires_at > ?1){}",
+            Self::filter_sql(&q.filter)
+        );
+        if q.collection_id.is_some() {
+            sql.push_str(" AND collection_id = ?2");
+        } else {
+            sql.push_str(" AND ?2 IS NULL");
+        }
+        sql.push_str(" ORDER BY pinned DESC, CASE WHEN pinned = 1 THEN pin_order END ASC, last_used_at DESC");
+        let search = q.query.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+        let limit = if q.limit == 0 { 200 } else { q.limit };
+        if search.is_none() {
+            sql.push_str(&format!(" LIMIT {limit} OFFSET {}", q.offset));
+        } else {
+            sql.push_str(&format!(" LIMIT {SEARCH_SCAN_MAX}"));
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows: Vec<RawRow> = stmt
+            .query_map(params![now, q.collection_id], raw_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut icons = HashMap::new();
+        let mut items: Vec<Item> = Vec::new();
+        match search {
+            None => {
+                for r in &rows {
+                    items.push(self.to_item(r, &mut icons));
+                }
+            }
+            Some(needle) => {
+                let mut skipped = 0;
+                for r in &rows {
+                    let it = self.to_item(r, &mut icons);
+                    let full_text = if it.sensitive { String::new() } else { it.snippet.to_lowercase() };
+                    let hay = [
+                        full_text,
+                        r.text.as_deref().and_then(|t| self.open_text(t, r.enc)).unwrap_or_default().to_lowercase(),
+                        it.meta.domain.clone().unwrap_or_default().to_lowercase(),
+                        it.meta.title.clone().unwrap_or_default().to_lowercase(),
+                        it.source_name.clone().unwrap_or_default().to_lowercase(),
+                        it.files.iter().map(|f| f.name.to_lowercase()).collect::<Vec<_>>().join(" "),
+                        it.tags.join(" "),
+                    ];
+                    if hay.iter().any(|h| h.contains(&needle)) {
+                        if skipped < q.offset {
+                            skipped += 1;
+                            continue;
+                        }
+                        items.push(it);
+                        if items.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    fn raw(&self, id: &str) -> Result<Option<RawRow>> {
+        Ok(self
+            .conn
+            .query_row(&format!("SELECT {COLUMNS} FROM items WHERE id = ?1"), params![id], raw_row)
+            .optional()?)
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<Item>> {
+        Ok(self.raw(id)?.map(|r| self.to_item(&r, &mut HashMap::new())))
+    }
+
+    pub fn get_full(&self, id: &str) -> Result<Option<Full>> {
+        let Some(r) = self.raw(id)? else { return Ok(None) };
+        let item = self.to_item(&r, &mut HashMap::new());
+        let text = match r.text_path.as_deref() {
+            Some(p) => self.read_blob(p, r.enc).and_then(|b| String::from_utf8(b).ok()),
+            None => r.text.as_deref().and_then(|t| self.open_text(t, r.enc)),
+        };
+        let rtf = r.rtf_path.as_deref().and_then(|p| self.read_blob(p, r.enc));
+        let html = r.html_path.as_deref().and_then(|p| self.read_blob(p, r.enc)).and_then(|b| String::from_utf8(b).ok());
+        let image_png = r.image_path.as_deref().and_then(|p| self.read_blob(p, r.enc));
+        let image_path = r.image_path.as_deref().filter(|_| !r.enc).map(|p| self.dir.join(p));
+        Ok(Some(Full { item, text, rtf, html, image_png, image_path }))
+    }
+
+    pub fn latest_id(&self, now: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM items WHERE kind NOT IN ('note','task') AND (expires_at IS NULL OR expires_at > ?1)
+                 ORDER BY last_used_at DESC LIMIT 1",
+                params![now],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn nth_id(&self, index: usize, now: i64) -> Result<Option<String>> {
+        let q = ListQuery { filter: "all".into(), limit: 1, offset: index, ..Default::default() };
+        Ok(self.list(&q, now)?.into_iter().next().map(|i| i.id))
+    }
+
+    pub fn touch(&self, id: &str, now: i64) -> Result<()> {
+        self.conn
+            .execute("UPDATE items SET last_used_at = ?2, use_count = use_count + 1 WHERE id = ?1", params![id, now])?;
+        Ok(())
+    }
+
+    pub fn delete(&self, id: &str) -> Result<bool> {
+        let n = self.conn.execute("DELETE FROM items WHERE id = ?1", params![id])?;
+        self.remove_files_of(id);
+        Ok(n > 0)
+    }
+
+    fn remove_files_of(&self, id: &str) {
+        for d in DIRS {
+            if let Ok(entries) = fs::read_dir(self.dir.join(d)) {
+                for e in entries.flatten() {
+                    if e.path().file_stem().is_some_and(|s| s == id) {
+                        let _ = fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn set_pinned(&self, id: &str, pinned: bool, max_pins: Option<u32>) -> Result<PinResult> {
+        let Some(r) = self.raw(id)? else { return Ok(PinResult::NotFound) };
+        if pinned && !r.pinned {
+            if let Some(max) = max_pins {
+                let count: i64 = self.conn.query_row("SELECT COUNT(*) FROM items WHERE pinned = 1", [], |r| r.get(0))?;
+                if count >= max as i64 {
+                    return Ok(PinResult::LimitReached);
+                }
+            }
+            let order = self.next_pin_order()?;
+            self.conn.execute("UPDATE items SET pinned = 1, pin_order = ?2 WHERE id = ?1", params![id, order])?;
+        } else if !pinned {
+            self.conn.execute("UPDATE items SET pinned = 0, pin_order = NULL WHERE id = ?1", params![id])?;
+        }
+        Ok(PinResult::Ok)
+    }
+
+    pub fn reorder_pins(&self, ids: &[String]) -> Result<()> {
+        for (i, id) in ids.iter().enumerate() {
+            self.conn
+                .execute("UPDATE items SET pin_order = ?2 WHERE id = ?1 AND pinned = 1", params![id, i as i64 + 1])?;
+        }
+        Ok(())
+    }
+
+    pub fn set_collection(&self, id: &str, collection_id: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE items SET collection_id = ?2 WHERE id = ?1", params![id, collection_id])?;
+        Ok(())
+    }
+
+    pub fn toggle_done(&self, id: &str) -> Result<()> {
+        self.conn.execute("UPDATE items SET done = 1 - done WHERE id = ?1 AND kind = 'task'", params![id])?;
+        Ok(())
+    }
+
+    pub fn set_title(&self, id: &str, title: &str) -> Result<()> {
+        let Some(r) = self.raw(id)? else { return Ok(()) };
+        let mut meta: Meta = r.meta_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        meta.title = Some(title.to_string());
+        self.conn
+            .execute("UPDATE items SET meta_json = ?2 WHERE id = ?1", params![id, serde_json::to_string(&meta)?])?;
+        Ok(())
+    }
+
+    pub fn count(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))?)
+    }
+
+    pub fn count_since(&self, since: i64) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM items WHERE created_at > ?1", params![since], |r| r.get(0))?)
+    }
+
+    // ---------- maintenance ----------
+
+    /// Remove expired items, items past retention, items over the limit, then unreferenced files.
+    /// Pinned items, notes and tasks are never removed automatically.
+    pub fn cleanup(&self, now: i64, retention_days: u32, max_items: u32) -> Result<usize> {
+        let mut removed = self
+            .conn
+            .execute("DELETE FROM items WHERE expires_at IS NOT NULL AND expires_at <= ?1", params![now])?;
+        if retention_days > 0 {
+            let cutoff = now - retention_days as i64 * 24 * 60 * 60 * 1000;
+            removed += self.conn.execute(
+                "DELETE FROM items WHERE pinned = 0 AND kind NOT IN ('note','task') AND last_used_at < ?1",
+                params![cutoff],
+            )?;
+        }
+        if max_items > 0 {
+            removed += self.conn.execute(
+                "DELETE FROM items WHERE id IN (
+                    SELECT id FROM items WHERE pinned = 0 AND kind NOT IN ('note','task')
+                    ORDER BY last_used_at DESC LIMIT -1 OFFSET ?1)",
+                params![max_items],
+            )?;
+        }
+        self.sweep_orphans()?;
+        Ok(removed)
+    }
+
+    fn sweep_orphans(&self) -> Result<()> {
+        let ids: HashSet<String> = self
+            .conn
+            .prepare("SELECT id FROM items")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for d in DIRS {
+            if let Ok(entries) = fs::read_dir(self.dir.join(d)) {
+                for e in entries.flatten() {
+                    let stem = e.path().file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    if !ids.contains(&stem) {
+                        let _ = fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clear(&self, keep_pinned: bool) -> Result<usize> {
+        let n = if keep_pinned {
+            self.conn.execute("DELETE FROM items WHERE pinned = 0", [])?
+        } else {
+            self.conn.execute("DELETE FROM items", [])?
+        };
+        self.sweep_orphans()?;
+        Ok(n)
+    }
+
+    /// Re-write every item with `next` (None = plain). The current cipher must be able to read existing data.
+    pub fn reencrypt(&mut self, next: Option<Cipher>) -> Result<usize> {
+        let rows: Vec<RawRow> = self
+            .conn
+            .prepare(&format!("SELECT {COLUMNS} FROM items"))?
+            .query_map([], raw_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut plain: Vec<(String, Option<String>, Vec<(String, Vec<u8>)>)> = Vec::new();
+        for r in &rows {
+            let text = r.text.as_deref().and_then(|t| self.open_text(t, r.enc));
+            let mut blobs = Vec::new();
+            for p in [&r.text_path, &r.rtf_path, &r.html_path, &r.image_path, &r.thumb_path].into_iter().flatten() {
+                if let Some(b) = self.read_blob(p, r.enc) {
+                    blobs.push((p.clone(), b));
+                }
+            }
+            plain.push((r.id.clone(), text, blobs));
+        }
+        self.cipher = next;
+        let enc = self.cipher.is_some();
+        for (id, text, blobs) in &plain {
+            let sealed = text.as_deref().map(|t| self.seal_text(t));
+            self.conn.execute("UPDATE items SET text = ?2, enc = ?3 WHERE id = ?1", params![id, sealed, enc])?;
+            for (p, b) in blobs {
+                self.write_blob(p, b)?;
+            }
+        }
+        Ok(plain.len())
+    }
+
+    // ---------- collections ----------
+
+    pub fn collections(&self) -> Result<Vec<Collection>> {
+        Ok(self
+            .conn
+            .prepare("SELECT id, name, emoji, sort FROM collections ORDER BY sort, name")?
+            .query_map([], |r| Ok(Collection { id: r.get(0)?, name: r.get(1)?, emoji: r.get(2)?, sort: r.get(3)? }))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_collection(&self, c: &Collection) -> Result<Collection> {
+        let id = if c.id.is_empty() { uuid::Uuid::new_v4().to_string() } else { c.id.clone() };
+        self.conn.execute(
+            "INSERT INTO collections (id, name, emoji, sort) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, emoji = excluded.emoji, sort = excluded.sort",
+            params![id, c.name.trim(), c.emoji, c.sort],
+        )?;
+        Ok(Collection { id, ..c.clone() })
+    }
+
+    pub fn delete_collection(&self, id: &str) -> Result<()> {
+        self.conn.execute("UPDATE items SET collection_id = NULL WHERE collection_id = ?1", params![id])?;
+        self.conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn collection_by_name(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM collections WHERE lower(name) = lower(?1)", params![name], |r| r.get(0))
+            .optional()?)
+    }
+
+    // ---------- icons ----------
+
+    pub fn icon_get(&self, bundle: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row("SELECT png FROM app_icons WHERE bundle = ?1", params![bundle], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn icon_put(&self, bundle: &str, png: &[u8], now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO app_icons (bundle, png, updated_at) VALUES (?1, ?2, ?3)",
+            params![bundle, png, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_icon(&self, bundle: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM app_icons WHERE bundle = ?1", params![bundle], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    // ---------- backup ----------
+
+    /// Text-based items (no images/files) and collections as JSON.
+    pub fn export_json(&self) -> Result<String> {
+        let collections = self.collections()?;
+        let names: HashMap<String, String> = collections.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
+        let rows: Vec<RawRow> = self
+            .conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM items WHERE kind NOT IN ('image','file') AND sensitive = 0 ORDER BY created_at"
+            ))?
+            .query_map([], raw_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let items = rows
+            .iter()
+            .map(|r| {
+                let full = match r.text_path.as_deref() {
+                    Some(p) => self.read_blob(p, r.enc).and_then(|b| String::from_utf8(b).ok()),
+                    None => r.text.as_deref().and_then(|t| self.open_text(t, r.enc)),
+                };
+                BackupItem {
+                    kind: parse_kind(&r.kind),
+                    text: full,
+                    meta: r.meta_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(),
+                    source_bundle: r.source_bundle.clone(),
+                    source_name: r.source_name.clone(),
+                    created_at: r.created_at,
+                    pinned: r.pinned,
+                    done: r.done,
+                    tags: r.tags_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(),
+                    collection: r.collection_id.as_ref().and_then(|c| names.get(c).cloned()),
+                }
+            })
+            .collect();
+        Ok(serde_json::to_string_pretty(&Backup { version: 1, collections, items })?)
+    }
+
+    pub fn import_json(&self, json: &str, now: i64) -> Result<usize> {
+        let b: Backup = serde_json::from_str(json)?;
+        for c in &b.collections {
+            if self.collection_by_name(&c.name)?.is_none() {
+                self.save_collection(&Collection { id: String::new(), ..c.clone() })?;
+            }
+        }
+        let mut added = 0;
+        for it in b.items {
+            let collection_id = match &it.collection {
+                Some(name) => self.collection_by_name(name)?,
+                None => None,
+            };
+            let hash = hash_content(it.kind, it.text.as_deref(), &[], None);
+            let res = self.insert(
+                NewItem {
+                    kind: Some(it.kind),
+                    text: it.text,
+                    meta: it.meta,
+                    source_bundle: it.source_bundle,
+                    source_name: it.source_name,
+                    tags: it.tags,
+                    pinned: it.pinned,
+                    collection_id,
+                    hash,
+                    ..Default::default()
+                },
+                true,
+                now,
+            )?;
+            if !res.duplicate {
+                self.conn.execute(
+                    "UPDATE items SET created_at = ?2, done = ?3 WHERE id = ?1",
+                    params![res.id, it.created_at, it.done],
+                )?;
+                added += 1;
+            }
+        }
+        Ok(added)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tmp(PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn store() -> (Store, Tmp) {
+        let dir = std::env::temp_dir().join(format!("nb-store-{}", uuid::Uuid::new_v4()));
+        (Store::open(&dir).unwrap(), Tmp(dir))
+    }
+
+    fn text_item(t: &str) -> NewItem {
+        NewItem {
+            kind: Some(Kind::Text),
+            text: Some(t.into()),
+            hash: hash_content(Kind::Text, Some(t), &[], None),
+            source_bundle: Some("com.apple.Safari".into()),
+            source_name: Some("Safari".into()),
+            ..Default::default()
+        }
+    }
+
+    fn all() -> ListQuery {
+        ListQuery { filter: "all".into(), limit: 50, ..Default::default() }
+    }
+
+    #[test]
+    fn insert_and_list_newest_first() {
+        let (s, _t) = store();
+        s.insert(text_item("one"), true, 1).unwrap();
+        s.insert(text_item("two"), true, 2).unwrap();
+        let items = s.list(&all(), 10).unwrap();
+        assert_eq!(items.iter().map(|i| i.preview.as_str()).collect::<Vec<_>>(), ["two", "one"]);
+        assert_eq!(items[0].source_name.as_deref(), Some("Safari"));
+    }
+
+    #[test]
+    fn dedupe_moves_to_front() {
+        let (s, _t) = store();
+        let a = s.insert(text_item("same"), true, 1).unwrap();
+        s.insert(text_item("other"), true, 2).unwrap();
+        let b = s.insert(text_item("same"), true, 3).unwrap();
+        assert!(b.duplicate);
+        assert_eq!(a.id, b.id);
+        assert_eq!(s.count().unwrap(), 2);
+        assert_eq!(s.list(&all(), 10).unwrap()[0].id, a.id);
+        let c = s.insert(text_item("same"), false, 4).unwrap();
+        assert!(!c.duplicate);
+        assert_eq!(s.count().unwrap(), 3);
+    }
+
+    #[test]
+    fn pins_first_and_limit() {
+        let (s, _t) = store();
+        let ids: Vec<String> = (0..5).map(|i| s.insert(text_item(&format!("t{i}")), true, i).unwrap().id).collect();
+        assert_eq!(s.set_pinned(&ids[0], true, Some(3)).unwrap(), PinResult::Ok);
+        assert_eq!(s.set_pinned(&ids[1], true, Some(3)).unwrap(), PinResult::Ok);
+        assert_eq!(s.set_pinned(&ids[2], true, Some(3)).unwrap(), PinResult::Ok);
+        assert_eq!(s.set_pinned(&ids[3], true, Some(3)).unwrap(), PinResult::LimitReached);
+        assert_eq!(s.set_pinned(&ids[3], true, None).unwrap(), PinResult::Ok);
+        let list = s.list(&all(), 100).unwrap();
+        assert_eq!(list[0].id, ids[0]);
+        assert_eq!(list[3].id, ids[3]);
+        assert_eq!(list[4].id, ids[4]);
+        s.reorder_pins(&[ids[3].clone(), ids[0].clone()]).unwrap();
+        assert_eq!(s.list(&all(), 100).unwrap()[0].id, ids[3]);
+        let pinned = ListQuery { filter: "pinned".into(), limit: 50, ..Default::default() };
+        assert_eq!(s.list(&pinned, 100).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn cleanup_rules() {
+        let (s, _t) = store();
+        let day = 24 * 60 * 60 * 1000;
+        let now = 100 * day;
+        let old = s.insert(text_item("old"), true, now - 10 * day).unwrap().id;
+        let pinned_old = s.insert(text_item("pinned old"), true, now - 10 * day).unwrap().id;
+        s.set_pinned(&pinned_old, true, None).unwrap();
+        let mut note = text_item("note");
+        note.kind = Some(Kind::Note);
+        let note_id = s.insert(note, true, now - 50 * day).unwrap().id;
+        let mut exp = text_item("expiring");
+        exp.expires_at = Some(now - 1);
+        let exp_id = s.insert(exp, true, now).unwrap().id;
+        for i in 0..5 {
+            s.insert(text_item(&format!("recent{i}")), true, now - i).unwrap();
+        }
+        let removed = s.cleanup(now, 7, 3).unwrap();
+        assert_eq!(removed, 4);
+        assert!(s.get(&old).unwrap().is_none());
+        assert!(s.get(&exp_id).unwrap().is_none());
+        assert!(s.get(&pinned_old).unwrap().is_some());
+        assert!(s.get(&note_id).unwrap().is_some());
+        assert_eq!(s.count().unwrap(), 5);
+    }
+
+    #[test]
+    fn expired_items_hidden_from_list() {
+        let (s, _t) = store();
+        let mut e = text_item("secret");
+        e.expires_at = Some(50);
+        e.sensitive = true;
+        s.insert(e, true, 1).unwrap();
+        assert_eq!(s.list(&all(), 10).unwrap().len(), 1);
+        assert_eq!(s.list(&all(), 60).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn images_and_files() {
+        let (s, _t) = store();
+        let png = vec![1u8, 2, 3];
+        let item = NewItem {
+            kind: Some(Kind::Image),
+            image_png: Some(png.clone()),
+            thumb_png: Some(vec![9]),
+            meta: Meta { width: Some(10), height: Some(20), ..Default::default() },
+            hash: hash_content(Kind::Image, None, &[], Some(&png)),
+            ..Default::default()
+        };
+        let id = s.insert(item, true, 1).unwrap().id;
+        let full = s.get_full(&id).unwrap().unwrap();
+        assert_eq!(full.image_png.as_deref(), Some(&png[..]));
+        assert!(full.image_path.unwrap().exists());
+        assert_eq!(full.item.preview, "10×20");
+        assert!(full.item.thumb.unwrap().starts_with("data:image/png;base64,"));
+
+        let files = vec!["/definitely/missing.pdf".to_string()];
+        let fid = s
+            .insert(
+                NewItem { kind: Some(Kind::File), files: files.clone(), hash: hash_content(Kind::File, None, &files, None), ..Default::default() },
+                true,
+                2,
+            )
+            .unwrap()
+            .id;
+        let f = s.get(&fid).unwrap().unwrap();
+        assert_eq!(f.files[0].name, "missing.pdf");
+        assert!(!f.files[0].exists);
+
+        assert!(s.delete(&id).unwrap());
+        assert_eq!(fs::read_dir(s.dir().join("images")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn large_text_goes_to_file() {
+        let (s, _t) = store();
+        let big = "x".repeat(LARGE_TEXT + 10);
+        let id = s.insert(text_item(&big), true, 1).unwrap().id;
+        let full = s.get_full(&id).unwrap().unwrap();
+        assert_eq!(full.text.unwrap().len(), big.len());
+        assert_eq!(full.item.meta.large, Some(true));
+        assert!(full.item.snippet.len() <= SNIPPET_LEN);
+    }
+
+    #[test]
+    fn search_and_filters() {
+        let (s, _t) = store();
+        s.insert(text_item("Invoice for Bill"), true, 1).unwrap();
+        s.insert(text_item("lunch"), true, 2).unwrap();
+        let mut link = text_item("https://github.com/x");
+        link.kind = Some(Kind::Link);
+        link.meta.domain = Some("github.com".into());
+        s.insert(link, true, 3).unwrap();
+        let q = |query: &str, filter: &str| {
+            s.list(&ListQuery { filter: filter.into(), query: Some(query.into()), limit: 50, ..Default::default() }, 10)
+                .unwrap()
+                .len()
+        };
+        assert_eq!(q("invoice", "all"), 1);
+        assert_eq!(q("GITHUB", "all"), 1);
+        assert_eq!(q("safari", "all"), 3);
+        assert_eq!(q("safari", "link"), 1);
+        assert_eq!(q("nothing", "all"), 0);
+    }
+
+    #[test]
+    fn collections_and_tasks() {
+        let (s, _t) = store();
+        let c = s.save_collection(&Collection { id: String::new(), name: "Client".into(), emoji: None, sort: 0 }).unwrap();
+        assert_eq!(s.collection_by_name("client").unwrap().as_deref(), Some(c.id.as_str()));
+        let mut task = text_item("call bank");
+        task.kind = Some(Kind::Task);
+        let id = s.insert(task, true, 1).unwrap().id;
+        s.set_collection(&id, Some(&c.id)).unwrap();
+        s.toggle_done(&id).unwrap();
+        let q = ListQuery { filter: "notes".into(), collection_id: Some(c.id.clone()), limit: 10, ..Default::default() };
+        let list = s.list(&q, 10).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].done);
+        s.delete_collection(&c.id).unwrap();
+        assert!(s.get(&id).unwrap().unwrap().collection_id.is_none());
+    }
+
+    #[test]
+    fn encryption_round_trip_and_reencrypt() {
+        let (mut s, _t) = store();
+        let plain_id = s.insert(text_item("before encryption"), true, 1).unwrap().id;
+        s.reencrypt(Some(Cipher::from_key(&Cipher::generate_key()).unwrap())).unwrap();
+        let raw: String = s.conn.query_row("SELECT text FROM items WHERE id = ?1", params![plain_id], |r| r.get(0)).unwrap();
+        assert!(!raw.contains("before"));
+        assert_eq!(s.get(&plain_id).unwrap().unwrap().preview, "before encryption");
+
+        let png = vec![7u8; 32];
+        let img = NewItem {
+            kind: Some(Kind::Image),
+            image_png: Some(png.clone()),
+            thumb_png: Some(vec![1, 2]),
+            hash: hash_content(Kind::Image, None, &[], Some(&png)),
+            ..Default::default()
+        };
+        let img_id = s.insert(img, true, 2).unwrap().id;
+        let full = s.get_full(&img_id).unwrap().unwrap();
+        assert_eq!(full.image_png.unwrap(), png);
+        assert!(full.image_path.is_none());
+        assert_ne!(fs::read(s.dir().join(format!("images/{img_id}.png"))).unwrap(), png);
+
+        let q = ListQuery { filter: "all".into(), query: Some("encryption".into()), limit: 10, ..Default::default() };
+        assert_eq!(s.list(&q, 10).unwrap().len(), 1);
+
+        s.reencrypt(None).unwrap();
+        let raw: String = s.conn.query_row("SELECT text FROM items WHERE id = ?1", params![plain_id], |r| r.get(0)).unwrap();
+        assert_eq!(raw, "before encryption");
+        assert_eq!(fs::read(s.dir().join(format!("images/{img_id}.png"))).unwrap(), png);
+    }
+
+    #[test]
+    fn icons_cache() {
+        let (s, _t) = store();
+        s.icon_put("com.apple.Safari", &[1, 2, 3], 1).unwrap();
+        assert!(s.has_icon("com.apple.Safari"));
+        s.insert(text_item("x"), true, 1).unwrap();
+        let it = &s.list(&all(), 10).unwrap()[0];
+        assert!(it.source_icon.as_deref().unwrap().starts_with("data:image/png"));
+    }
+
+    #[test]
+    fn backup_round_trip() {
+        let (a, _ta) = store();
+        let c = a.save_collection(&Collection { id: String::new(), name: "Work".into(), emoji: Some("💼".into()), sort: 0 }).unwrap();
+        let id = a.insert(text_item("keep me"), true, 5).unwrap().id;
+        a.set_collection(&id, Some(&c.id)).unwrap();
+        let mut sens = text_item("482913");
+        sens.sensitive = true;
+        a.insert(sens, true, 6).unwrap();
+        let json = a.export_json().unwrap();
+        assert!(!json.contains("482913"));
+
+        let (b, _tb) = store();
+        assert_eq!(b.import_json(&json, 10).unwrap(), 1);
+        assert_eq!(b.import_json(&json, 11).unwrap(), 0);
+        let items = b.list(&all(), 100).unwrap();
+        assert_eq!(items[0].preview, "keep me");
+        assert_eq!(items[0].created_at, 5);
+        assert!(items[0].collection_id.is_some());
+    }
+
+    #[test]
+    fn clear_keeps_pins_when_asked() {
+        let (s, _t) = store();
+        let a = s.insert(text_item("a"), true, 1).unwrap().id;
+        s.insert(text_item("b"), true, 2).unwrap();
+        s.set_pinned(&a, true, None).unwrap();
+        assert_eq!(s.clear(true).unwrap(), 1);
+        assert_eq!(s.count().unwrap(), 1);
+        assert_eq!(s.clear(false).unwrap(), 1);
+    }
+
+    #[test]
+    fn nth_and_latest() {
+        let (s, _t) = store();
+        let a = s.insert(text_item("a"), true, 1).unwrap().id;
+        let b = s.insert(text_item("b"), true, 2).unwrap().id;
+        assert_eq!(s.latest_id(10).unwrap().as_deref(), Some(b.as_str()));
+        assert_eq!(s.nth_id(1, 10).unwrap().as_deref(), Some(a.as_str()));
+        assert!(s.nth_id(5, 10).unwrap().is_none());
+    }
+}

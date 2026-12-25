@@ -1,0 +1,98 @@
+import { Row, Section, Select, Slider, SwitchRow } from "./controls";
+import type { TabProps } from "./types";
+
+const ACCENTS = ["#0A84FF", "#30D158", "#FF9F0A", "#FF375F", "#BF5AF2", "#64D2FF", "#FFD60A"];
+
+export default function NotchTab({ s, update, pro }: TabProps) {
+  const n = s.notch;
+  const c = s.confirm;
+  return (
+    <>
+      <Section title="Notch panel">
+        <SwitchRow label="Show Notchboard in the notch" hint="Turn off to keep only the menu bar icon and shortcuts." checked={n.enabled} onChange={(v) => update((d) => void (d.notch.enabled = v))} />
+        <SwitchRow label="Open when the pointer rests on the notch" checked={n.openOnHover} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.openOnHover = v))} />
+        <Row label="Hover delay" disabled={!n.enabled || !n.openOnHover}>
+          <Slider value={n.hoverDelayMs} min={100} max={1000} step={50} format={(v) => `${v} ms`} disabled={!n.enabled || !n.openOnHover} onChange={(v) => update((d) => void (d.notch.hoverDelayMs = v))} />
+        </Row>
+        <Row label="Close after leaving" disabled={!n.enabled}>
+          <Slider value={n.closeDelayMs} min={100} max={2000} step={100} format={(v) => `${v} ms`} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.closeDelayMs = v))} />
+        </Row>
+        <SwitchRow label="Show a badge with new items" hint="Counts copies since you last opened the shelf." checked={n.showBadge} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.showBadge = v))} />
+        <SwitchRow label="Hide when an app is full screen" checked={n.hideInFullscreen} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.hideInFullscreen = v))} />
+        <Row label="Display" hint="Macs without a notch get a small pill at the top of the screen." disabled={!n.enabled}>
+          <Select
+            value={n.display}
+            disabled={!n.enabled}
+            options={[
+              { value: "builtin", label: "Built-in display" },
+              { value: "main", label: "Main display" },
+              { value: "all", label: pro ? "Display with the pointer" : "Display with the pointer (Pro)", disabled: !pro },
+            ]}
+            onChange={(v) => update((d) => void (d.notch.display = v))}
+          />
+        </Row>
+        <Row label="Card layout">
+          <Select
+            value={n.layout}
+            options={[
+              { value: "row", label: "One row" },
+              { value: "grid", label: "Two rows" },
+            ]}
+            onChange={(v) => update((d) => void (d.notch.layout = v))}
+          />
+        </Row>
+      </Section>
+
+      <Section title="Look" note={pro ? undefined : "Themes, accent colours and animation styles are part of Pro."}>
+        <Row label="Theme" pro locked={!pro}>
+          <Select
+            value={n.theme}
+            disabled={!pro}
+            options={[
+              { value: "dark", label: "Black" },
+              { value: "glass", label: "Glass" },
+              { value: "color", label: "Tinted" },
+            ]}
+            onChange={(v) => update((d) => void (d.notch.theme = v))}
+          />
+        </Row>
+        <Row label="Accent colour" pro locked={!pro}>
+          <div className="flex gap-1.5">
+            {ACCENTS.map((a) => (
+              <button
+                key={a}
+                disabled={!pro}
+                onClick={() => update((d) => void (d.notch.accentColor = a))}
+                className={`size-5 rounded-full disabled:opacity-40 ${n.accentColor === a ? "ring-2 ring-black/50 ring-offset-1 dark:ring-white/70" : ""}`}
+                style={{ background: a }}
+                aria-label={a}
+              />
+            ))}
+          </div>
+        </Row>
+        <Row label="Animation" pro locked={!pro}>
+          <Select
+            value={n.animation}
+            disabled={!pro}
+            options={[
+              { value: "spring", label: "Spring" },
+              { value: "fade", label: "Fade" },
+              { value: "minimal", label: "Minimal" },
+            ]}
+            onChange={(v) => update((d) => void (d.notch.animation = v))}
+          />
+        </Row>
+      </Section>
+
+      <Section title="Copy confirmation">
+        <SwitchRow label="Show a confirmation in the notch when you copy" checked={c.enabled} onChange={(v) => update((d) => void (d.confirm.enabled = v))} />
+        <SwitchRow label="Show a preview of what was copied" checked={c.showPreview} disabled={!c.enabled} onChange={(v) => update((d) => void (d.confirm.showPreview = v))} />
+        <SwitchRow label="Show the app it came from" checked={c.showSourceIcon} disabled={!c.enabled} onChange={(v) => update((d) => void (d.confirm.showSourceIcon = v))} />
+        <SwitchRow label="Also confirm copies made from the shelf" checked={c.confirmOwnCopies} disabled={!c.enabled} onChange={(v) => update((d) => void (d.confirm.confirmOwnCopies = v))} />
+        <Row label="Duration" disabled={!c.enabled}>
+          <Slider value={c.durationMs} min={800} max={3000} step={100} format={(v) => `${(v / 1000).toFixed(1)} s`} disabled={!c.enabled} onChange={(v) => update((d) => void (d.confirm.durationMs = v))} />
+        </Row>
+      </Section>
+    </>
+  );
+}

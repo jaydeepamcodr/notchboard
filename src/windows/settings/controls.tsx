@@ -1,0 +1,251 @@
+import { useState, type ReactNode } from "react";
+import { openSettingsTab } from "./nav";
+import { accelFromEvent, shortcutLabel } from "../../lib/format";
+
+export function Section({ title, children, note }: { title?: string; children: ReactNode; note?: ReactNode }) {
+  return (
+    <section className="mb-5">
+      {title && <h3 className="mb-1.5 px-1 text-[11px] font-semibold tracking-wide text-black/45 uppercase dark:text-white/45">{title}</h3>}
+      <div className="divide-y divide-black/[0.06] rounded-xl bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.08)] dark:divide-white/[0.06] dark:bg-white/[0.05]">
+        {children}
+      </div>
+      {note && <p className="mt-1.5 px-1 text-[11px] text-black/45 dark:text-white/45">{note}</p>}
+    </section>
+  );
+}
+
+interface RowProps {
+  label: ReactNode;
+  hint?: ReactNode;
+  pro?: boolean;
+  locked?: boolean;
+  disabled?: boolean;
+  children?: ReactNode;
+}
+
+export function Row({ label, hint, pro, locked, disabled, children }: RowProps) {
+  return (
+    <div className={`flex min-h-[42px] items-center gap-3 px-3.5 py-2 ${disabled ? "opacity-45" : ""}`}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-[13px]">
+          {label}
+          {pro && <ProTag locked={locked} />}
+        </div>
+        {hint && <div className="mt-0.5 text-[11px] leading-snug text-black/50 dark:text-white/50">{hint}</div>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+export function ProTag({ locked }: { locked?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => locked && openSettingsTab("pro")}
+      className={`rounded px-1 text-[9px] leading-[14px] font-bold tracking-wide ${
+        locked ? "bg-gradient-to-r from-violet-500 to-blue-500 text-white hover:brightness-110" : "bg-black/[0.07] text-black/50 dark:bg-white/10 dark:text-white/50"
+      }`}
+      title={locked ? "Unlock with Pro" : "Pro feature"}
+    >
+      PRO
+    </button>
+  );
+}
+
+export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed ${
+        checked ? "bg-[#0A84FF]" : "bg-black/15 dark:bg-white/20"
+      }`}
+    >
+      <span
+        className={`absolute top-[2px] size-[18px] rounded-full bg-white shadow transition-all ${checked ? "left-[18px]" : "left-[2px]"}`}
+      />
+    </button>
+  );
+}
+
+/** A Row with a switch: the most common control. */
+export function SwitchRow(p: Omit<RowProps, "children"> & { checked: boolean; onChange: (v: boolean) => void }) {
+  const off = p.disabled || p.locked;
+  return (
+    <Row {...p}>
+      <Toggle checked={p.checked && !p.locked} onChange={p.onChange} disabled={off} />
+    </Row>
+  );
+}
+
+export function Select<T extends string | number>({
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  value: T;
+  options: { value: T; label: string; disabled?: boolean }[];
+  onChange: (v: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <select
+      disabled={disabled}
+      value={String(value)}
+      onChange={(e) => {
+        const o = options.find((x) => String(x.value) === e.target.value);
+        if (o) onChange(o.value);
+      }}
+      className="rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] disabled:opacity-50 dark:border-white/10 dark:bg-white/10"
+    >
+      {options.map((o) => (
+        <option key={String(o.value)} value={String(o.value)} disabled={o.disabled}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function Slider({
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  format,
+  disabled,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  format: (v: number) => string;
+  disabled?: boolean;
+}) {
+  const [local, setLocal] = useState<number | null>(null);
+  const v = local ?? value;
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={v}
+        disabled={disabled}
+        onChange={(e) => setLocal(Number(e.target.value))}
+        onPointerUp={() => {
+          if (local !== null) onChange(local);
+          setLocal(null);
+        }}
+        onKeyUp={() => {
+          if (local !== null) onChange(local);
+          setLocal(null);
+        }}
+        className="w-36 accent-[#0A84FF]"
+      />
+      <span className="w-14 text-right text-[12px] text-black/60 tabular-nums dark:text-white/60">{format(v)}</span>
+    </div>
+  );
+}
+
+export function Button({
+  children,
+  onClick,
+  kind = "normal",
+  disabled,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  kind?: "normal" | "primary" | "danger";
+  disabled?: boolean;
+}) {
+  const cls =
+    kind === "primary"
+      ? "bg-[#0A84FF] text-white hover:bg-[#0077ed]"
+      : kind === "danger"
+        ? "bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-400"
+        : "bg-black/[0.06] hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15";
+  return (
+    <button type="button" disabled={disabled} onClick={onClick} className={`rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-40 ${cls}`}>
+      {children}
+    </button>
+  );
+}
+
+export function TextInput({
+  value,
+  onCommit,
+  placeholder,
+  type = "text",
+  width = "w-64",
+  disabled,
+}: {
+  value: string;
+  onCommit: (v: string) => void;
+  placeholder?: string;
+  type?: string;
+  width?: string;
+  disabled?: boolean;
+}) {
+  const [local, setLocal] = useState<string | null>(null);
+  return (
+    <input
+      type={type}
+      value={local ?? value}
+      placeholder={placeholder}
+      disabled={disabled}
+      onChange={(e) => setLocal(e.target.value)}
+      onBlur={() => {
+        if (local !== null && local !== value) onCommit(local);
+        setLocal(null);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      className={`${width} rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none focus:ring-2 focus:ring-[#0A84FF]/40 disabled:opacity-50 dark:border-white/10 dark:bg-white/10`}
+    />
+  );
+}
+
+export function ShortcutRecorder({ value, onChange, fallback }: { value: string; onChange: (v: string) => void; fallback: string }) {
+  const [recording, setRecording] = useState(false);
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => setRecording(true)}
+        onBlur={() => setRecording(false)}
+        onKeyDown={(e) => {
+          if (!recording) return;
+          e.preventDefault();
+          if (e.key === "Escape") return setRecording(false);
+          if (e.key === "Backspace" || e.key === "Delete") {
+            onChange("");
+            return setRecording(false);
+          }
+          const accel = accelFromEvent(e.nativeEvent);
+          if (accel) {
+            onChange(accel);
+            setRecording(false);
+          }
+        }}
+        className={`min-w-[120px] rounded-md border px-2 py-1 text-[12px] ${
+          recording ? "border-[#0A84FF] bg-[#0A84FF]/10 text-[#0A84FF]" : "border-black/10 bg-white dark:border-white/10 dark:bg-white/10"
+        }`}
+      >
+        {recording ? "Type shortcut…" : value ? shortcutLabel(value) : "Not set"}
+      </button>
+      {value !== fallback && (
+        <button type="button" className="text-[11px] text-black/45 hover:text-black/80 dark:text-white/45" onClick={() => onChange(fallback)}>
+          Reset
+        </button>
+      )}
+    </div>
+  );
+}
