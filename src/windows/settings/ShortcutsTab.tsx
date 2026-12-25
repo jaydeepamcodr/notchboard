@@ -10,6 +10,7 @@ type Key = keyof Settings["shortcuts"];
 const ROWS: { key: Key; label: string; hint?: string }[] = [
   { key: "toggleShelf", label: "Open or close the shelf" },
   { key: "capture", label: "Quick capture", hint: "Opens the shelf with the note field focused." },
+  { key: "hide", label: "Hide everything", hint: "Clears the clipboard and locks Notchboard." },
   { key: "pause", label: "Pause or resume recording" },
   { key: "pasteLast", label: "Paste the last item", hint: "Needs Accessibility permission." },
   { key: "pasteNext", label: "Paste the next item in order", hint: "Only used while items are waiting. Needs Accessibility permission." },

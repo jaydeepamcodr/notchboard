@@ -43,8 +43,9 @@ struct Meta {
     product_id: Option<u64>,
 }
 
-async fn post(endpoint: &str, form: &[(&str, &str)]) -> Result<Resp, String> {
+async fn post(app: &AppHandle, endpoint: &str, form: &[(&str, &str)]) -> Result<Resp, String> {
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
+    let _ = app.state::<AppState>().store().tally("licence", now_ms());
     let resp = client
         .post(format!("{API}/{endpoint}"))
         .header("Accept", "application/json")
@@ -56,7 +57,7 @@ async fn post(endpoint: &str, form: &[(&str, &str)]) -> Result<Resp, String> {
 }
 
 pub fn load_record() -> Option<LicenseRecord> {
-    let bytes = platform::secret_get(ACCOUNT)?;
+    let bytes = platform::secret_get(ACCOUNT).ok().flatten()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -87,7 +88,7 @@ pub async fn activate(app: &AppHandle, key: &str) -> Result<LicenseStatus, Strin
     if key.is_empty() {
         return Err("Enter your licence key.".into());
     }
-    let r = post("activate", &[("license_key", key), ("instance_name", "Notchboard (Mac)")]).await?;
+    let r = post(app, "activate", &[("license_key", key), ("instance_name", "Notchboard (Mac)")]).await?;
     if r.activated != Some(true) {
         return Err(r.error.unwrap_or_else(|| "This licence key could not be activated.".into()));
     }
@@ -125,7 +126,7 @@ fn turn_on_pro_defaults(app: &AppHandle) {
 pub async fn deactivate(app: &AppHandle) -> Result<LicenseStatus, String> {
     let rec = app.state::<AppState>().license.read().unwrap().clone();
     if let Some(r) = rec {
-        let res = post("deactivate", &[("license_key", &r.key), ("instance_id", &r.instance_id)]).await?;
+        let res = post(app, "deactivate", &[("license_key", &r.key), ("instance_id", &r.instance_id)]).await?;
         if res.deactivated != Some(true) {
             log::warn!("deactivate: {:?}", res.error);
         }
@@ -144,7 +145,7 @@ pub fn revalidate_if_needed(app: AppHandle) {
         if !rec.needs_revalidation(now_ms()) {
             return;
         }
-        let Ok(r) = post("validate", &[("license_key", &rec.key), ("instance_id", &rec.instance_id)]).await else {
+        let Ok(r) = post(&app, "validate", &[("license_key", &rec.key), ("instance_id", &rec.instance_id)]).await else {
             return;
         };
         if r.valid == Some(true) {

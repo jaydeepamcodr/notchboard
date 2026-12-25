@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as bus from "./bus";
 import { isTauri } from "./tauri";
-import type { ConfirmPayload, DropAt, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings } from "./types";
+import type { ConfirmPayload, DropAt, LockState, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings } from "./types";
 
 function sub<T>(name: string, cb: (p: T) => void): Promise<UnlistenFn> {
   if (!isTauri) return Promise.resolve(bus.on(name, (p) => cb(p as T)));
@@ -15,6 +15,7 @@ export const onItemsChanged = (cb: () => void) => sub("items:changed", cb);
 export const onCollectionsChanged = (cb: () => void) => sub("collections:changed", cb);
 export const onShelfOpen = (cb: (p: { via: OpenVia; pocket?: string | null; app?: string | null }) => void) => sub("shelf:open", cb);
 export const onShelfClose = (cb: () => void) => sub("shelf:close", cb);
+export const onLock = (cb: (l: LockState) => void) => sub("lock:changed", cb);
 export const onReminder = (cb: (r: Reminder | null) => void) => sub("reminder:changed", cb);
 export const onQueue = (cb: (q: QueueState) => void) => sub("queue:changed", cb);
 export const onDropOver = (cb: (at: DropAt | null) => void) => sub("drop:over", cb);

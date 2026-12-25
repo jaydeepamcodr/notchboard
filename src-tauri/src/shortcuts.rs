@@ -13,6 +13,7 @@ pub enum Action {
     Pause,
     PasteLast,
     PasteNext,
+    Hide,
 }
 
 /// (Re)register every global shortcut from the settings.
@@ -44,6 +45,7 @@ pub fn register_all(app: &AppHandle) {
     }
     add(&s.shortcuts.pause, Action::Pause);
     add(&s.shortcuts.paste_last, Action::PasteLast);
+    add(&s.shortcuts.hide, Action::Hide);
     if state.queue.lock().unwrap().is_active() {
         add(&s.shortcuts.paste_next, Action::PasteNext);
     }
@@ -67,6 +69,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         Some(Action::Pause) => crate::tray::toggle_pause(app),
         Some(Action::PasteLast) => crate::commands::paste_last(app),
         Some(Action::PasteNext) => crate::queue::paste_next(app),
+        Some(Action::Hide) => crate::lock::hide_everything(app),
         None => {}
     }
 }

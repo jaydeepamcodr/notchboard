@@ -2,8 +2,15 @@ use security_framework::passwords::{delete_generic_password, get_generic_passwor
 
 const SERVICE: &str = "com.notchboard.app";
 
-pub fn secret_get(account: &str) -> Option<Vec<u8>> {
-    get_generic_password(SERVICE, account).ok()
+const NOT_FOUND: i32 = -25300;
+
+/// `None` only when there is no such secret; an error when macOS or the user refused.
+pub fn secret_get(account: &str) -> Result<Option<Vec<u8>>, String> {
+    match get_generic_password(SERVICE, account) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.code() == NOT_FOUND => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn secret_set(account: &str, value: &[u8]) -> Result<(), String> {

@@ -126,10 +126,11 @@ export interface Settings {
       entropy: boolean;
     };
     hideFromCapture: boolean;
-    encryptHistory: boolean;
+    lock: "off" | "private" | "all";
+    lockAfterMin: number;
   };
-  shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string; pasteNext: string };
-  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number; tipsShown: number };
+  shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string; pasteNext: string; hide: string };
+  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number; tipsShown: number; hidden: boolean };
 }
 
 export interface Meta {
@@ -224,6 +225,21 @@ export interface DropAt {
   x: number;
   y: number;
   files: boolean;
+}
+
+/** What needs Touch ID right now: the whole shelf, or only private cards. */
+export interface LockState {
+  all: boolean;
+  private: boolean;
+}
+
+export interface PrivacyReport {
+  items: number;
+  private: number;
+  bytes: number;
+  /** False when macOS did not give the key: copies are only kept until the app quits. */
+  saved: boolean;
+  tallies: { what: "since" | "private" | "password" | "ignored" | "cleared" | "licence" | "titles"; n: number; lastAt: number }[];
 }
 
 export interface Counts {

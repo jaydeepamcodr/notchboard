@@ -64,8 +64,13 @@ Everything important from it is in this file; the code is the source of truth wh
 - **Brand: denim + topstitching** ("your notch becomes a pocket"). Marigold `#FFB224` leads on dark, indigo `#33418F` on light,
   denim `#262F66` for panels and code cards; tokens in `globals.css`. Logo = patch pocket with a notch cut out. The stitched line
   is the one signature detail (copy confirmation, picked cards, Pro panel): don't add it everywhere.
-- **History DB: SQLite (rusqlite, bundled)**; images stored as files; optional AES-256-GCM encryption with the key
-  in the Keychain (account `history-key`).
+- **History is always encrypted, for everyone**: the database with SQLCipher (rusqlite `bundled-sqlcipher`; Apple's crypto on macOS), images and long texts as
+  AES-256-GCM files. One key in the Keychain (account `history-key`), read by `vault.rs`. Development builds keep it in `dev.key` in the data folder, because
+  the Keychain asks again after every rebuild; the first release build moves it to the Keychain. A plain history from an older version is converted once, on start.
+  When the Keychain refuses, the saved history stays closed and copies only last until quit. A history whose key is gone is moved to `unreadable-<time>/`, never deleted.
+- **Lock** (`privacy.lock`: off, private cards, everything) with Touch ID or the Mac password (`lock.rs`). It is checked in Rust: commands answer `locked`, and `api.ts` then asks and tries again.
+  It keeps people at the Mac out; the key itself does not need Touch ID. **Hide everything** (⌥⇧X) clears the clipboard, closes and locks, whatever the lock setting is.
+- Link titles are only fetched from addresses on the internet (`net.rs`, `links.rs`), never the local network, and at most 512 KB.
 - Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
   The same drag can end on a pocket: `shelf::on_drag` reports where our own card is (`card:over`, `card:drop`) and the UI finds the pocket at that point.
 - **Pockets along the bottom** replace the side list (`notch.pockets`, on by default; off brings back the side list and the quick note field).
@@ -79,7 +84,7 @@ Everything important from it is in this file; the code is the source of truth wh
 
 | Check | Result on Linux |
 |---|---|
-| `cargo test -p notchboard-core` | 74 tests pass |
+| `cargo test -p notchboard-core` | 109 tests pass |
 | `cargo check -p notchboard` (Linux, uses `platform/fallback.rs`) | clean, no warnings |
 | `cargo check -p notchboard --target aarch64-apple-darwin` | clean, no warnings (type-checks all objc2 code) |
 | `npm run build` (tsc + vite) | clean |
@@ -158,12 +163,12 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 ### Startup sequence (`lib.rs::run` → `setup`)
 1. Plugins: single-instance, autostart (LaunchAgent), global-shortcut (handler → `shortcuts::handle`), dialog, opener, drag.
 2. Activation policy Accessory; resolve config/data/cache dirs; clear `cache/drag`.
-3. Load licence record from Keychain → compute `pro` (or dev override) → load + clamp settings → open Store.
+3. Load licence record from Keychain → compute `pro` (or dev override) → load + clamp settings → open the history (`vault::open`).
 4. `app.manage(AppState { … })`.
-5. `settings::init_encryption` (load key, match the setting), `tray::create`.
+5. `tray::create`.
 6. Notch window: `platform::setup_notch_window` (level, collection behaviour), click-through on.
 7. `notch::place` + `notch::watch` (geometry every 1 s, fullscreen check), `shelf::watch_hover`, `platform::start_clipboard_monitor`.
-8. `shortcuts::register_all`, `settings::apply`, hourly cleanup thread, `license::revalidate_if_needed`.
+8. `shortcuts::register_all`, `settings::apply`, cleanup thread (every 5 minutes), `license::revalidate_if_needed`.
 9. Onboarding window if not done.
 `on_window_event`: notch window loses focus → `shelf::on_blur` (closes unless the UI is "interactive").
 
@@ -193,6 +198,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `pipeline.rs` — `process(raw, settings) → Ignore | Sensitive(kind) | Item(Classified)`.
 - `images.rs` — PNG + 240 px thumbnail, downscale > 4000 px or > 10 MB unless "keep originals"; 64 px app icons.
 - `crypto.rs` — AES-256-GCM `Cipher` (nonce ‖ ciphertext).
+- `backup.rs` — backups with a password (Argon2id + AES-256-GCM). `net.rs` — `is_public(ip)`.
 - `capture.rs` — capture parser (`t `, `n `, `l ` prefixes, `#tags`, trailing ` !` pins, multi-line kept).
 - `markdown.rs` — Markdown export line format + append, `~` expansion.
 - `license.rs` — `LicenseRecord` (key, instance_id, email, product, status, last_ok_at), `is_active` (30-day grace),
@@ -201,14 +207,15 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `smart.rs` — smart search: type words ("images", "links"), days ("today", "last week"), "pinned"; other words must all match.
 - `transform.rs` — text fixes: `upper lower title json blankLines oneLine`.
 - `places.rs` — the places of the shelf, and which one to open for an app (`pick`).
-- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`, `habits`; `user_version` 3 (2 = `remind_at`, 3 = `habits`).
+- `store.rs` — SQLite store: tables `items`, `collections`, `app_icons`, `habits`, `tallies` (numbers for the privacy page); `user_version` 4 (2 = `remind_at`, 3 = `habits`, 4 = `tallies`).
   Saved replies are items of kind `reply` (name in `meta.title`): only in the `replies` filter, never cleaned up or cleared.
   Insert with dedupe (content hash), list with filters/search (search done in Rust over ≤5000 rows), pins with limit + order,
   collections, tasks done, link titles, cleanup (retention + max items; pinned/notes/tasks never auto-removed; expired hidden),
-  clear (keep pinned), re-encrypt, JSON export/import. Text > 1 MB goes to a file.
+  clear (keep pinned), converting a plain history, JSON export/import. Text > 1 MB goes to a file.
 
 ### `src-tauri/src` (app layer)
-- `main.rs` → `notchboard_lib::run()`. `lib.rs` — plugins, setup, handlers list, hourly cleanup.
+- `main.rs` → `notchboard_lib::run()`. `lib.rs` — plugins, setup, handlers list, cleanup.
+- `vault.rs` — opens the history with its key. `lock.rs` — lock, unlock, hide everything. `files.rs` — private files, removing temporary copies (drag/open) after 30 minutes and on quit.
 - `state.rs` — `AppState`: settings (RwLock), paths, geometry, own-write change counts (so our own clipboard writes are
   not re-ingested), store (Mutex), licence, dev_pro, `ShelfState`, fullscreen-hidden flag, shortcut map + errors.
   `is_pro()`, `dev_pro_override()` (debug + `NOTCHBOARD_DEV_PRO=1`).
@@ -220,9 +227,9 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `reminders.rs` — 1 s loop; the due reminder drops from the notch (also over full screen) and stays until handled.
 - `queue.rs` — "Paste in order": collects copies or takes picked cards; the paste-next shortcut is only registered while it is active.
 - `notch.rs` — `place` (size/position from geometry, display mode), `watch` (re-place every second, fullscreen hide/show).
-- `settings.rs` — load/save (atomic write), `update()` (clamp, save, side effects: encryption toggle, shortcuts, cleanup,
+- `settings.rs` — load/save (atomic write), `update()` (clamp, save, side effects: shortcuts, cleanup,
   placement, `apply()`), `reclamp` (after licence change), `apply` (content protection, show/hide, tray visibility, autostart —
-  release builds only), encryption key management + background re-encrypt.
+  release builds only).
 - `shortcuts.rs` — `Action` (ToggleShelf, Capture, Pause, PasteLast), register from settings, report errors.
 - `tray.rs` — menu: Open Shelf, Quick Capture, Pause/Resume, Recent ▸ (last 5, click copies), Clear History… (dialog),
   Settings…, Unlock Pro… (hidden when Pro), Quit. `refresh()` rebuilds it.
@@ -240,7 +247,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   (`CGPreflightPostEventAccess`/`CGRequestPostEventAccess`), post ⌘V (keycode 9). `apps.rs` — frontmost pid, activate pid/self,
   app icons, running apps, fullscreen detection (`CGWindowListCopyWindowInfo` bounds vs screen). `feedback.rs` — haptics + NSSound.
   `ocr.rs` — on-device text recognition (Vision). `thumbs.rs` — file previews (QuickLook), made on demand, never stored. `clipboard.rs` also reads drops (drag pasteboard) and snapshots/restores the clipboard.
-  `secrets.rs` — Keychain get/set/delete.
+  `secrets.rs` — Keychain get/set/delete. `lock.rs` — Touch ID (LocalAuthentication), whether the screen is locked.
 - `capabilities/default.json` (notch window: core + `drag:default`), `capabilities/settings.json` (settings + onboarding:
   core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle.
 
@@ -259,7 +266,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad on top that grows while writing, with buttons for task/pin/tags, saved list below with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `MoreMenu.tsx` (the ⋯ menu: keep open, paste in order, pause, settings; what is on also shows as an icon), `EditCard.tsx` (⌘E, edit before pasting), `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation and `PocketPicker`),
-  `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
+  `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab` (lock, `PrivacyReport`), `ShortcutsTab`, `ProTab`, `AboutTab`.
 - `windows/onboarding/OnboardingApp.tsx` — 6 steps, shown again from Settings → About: Welcome animation → Try it (`copy_text`) → Pockets (`PocketsStep.tsx`, the real `Pockets` with samples) → More than copy and paste (drops, reminder demo, replies) → Permissions → Choose features.
 
 ---
@@ -267,7 +274,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 ## 8. Commands and events (UI ↔ Rust contract)
 
 Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are plain strings; special codes the UI handles:
-`no_accessibility`, `pin_limit`, `reply_limit`, `pro_required`.
+`no_accessibility`, `locked`, `pin_limit`, `reply_limit`, `pro_required`.
 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, tip_shown(count), finish_onboarding(choices)
@@ -283,7 +290,8 @@ shelf:        shelf_set_interactive(bool), shelf_set_kept(bool), shelf_close(res
 permissions:  check_permissions → {accessibility, clipboard: granted|ask|denied|default}, request_accessibility,
               open_system_settings(accessibility|automation|clipboard|files), running_apps
 licence:      license_status, license_activate(key), license_deactivate, open_buy_page
-export:       test_export, export_history(path), import_history(path)
+export:       test_export, export_history(path, password?), import_history(path, password?) (errors `password_needed`, `wrong_password`)
+privacy:      lock_state → {all, private}, unlock (errors: `cancelled`), hide_everything, privacy_report
 app:          open_settings(tab?), open_welcome
               drop_into(pocket?) (answers `drop:land`; without an answer the drop is kept as a card after 1 s)
 ```
@@ -291,7 +299,7 @@ Filters: `any` (= all + replies, for search) `all text link image file code note
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
-`reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:over {x,y,files}|null`, `drop:land {x,y,files}`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
+`reminder:changed {id,text,at}|null`, `lock:changed {all,private}`, `queue:changed {collecting,left,total,next}`, `drop:over {x,y,files}|null`, `drop:land {x,y,files}`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
 
 ---
 
@@ -307,9 +315,9 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true), editBeforePaste (true), dayLabels (true) |
 | capture | enabled (true), inShelf (true; the blank note, or the note field with pockets off), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
-| privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), encryptHistory (Pro) |
-| shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active) |
-| state | paused, onboardingDone, lastSeenAt (badge), tipsShown (each tip counts 3 times) |
+| privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), lock ("off" \| "private" \| "all"), lockAfterMin (0; one of 0/1/5/15/60) |
+| shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active), hide "Alt+Shift+X" |
+| state | paused, onboardingDone, lastSeenAt (badge), tipsShown (each tip counts 3 times), hidden (everything was hidden, until unlocked) |
 
 Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.
 On activation, collections are switched on and history goes to 500 items.

@@ -26,6 +26,18 @@ pub fn change_count() -> isize {
     0
 }
 
+pub fn clear_clipboard() -> isize {
+    0
+}
+
+pub fn authenticate(_reason: &str) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn screen_locked() -> bool {
+    false
+}
+
 pub type Snapshot = Vec<Vec<(String, Vec<u8>)>>;
 
 pub fn snapshot_clipboard() -> Option<Snapshot> {
@@ -120,8 +132,8 @@ pub fn feedback(_app: &AppHandle, _haptic: bool, _sound: Option<&'static str>) {
 
 static SECRETS: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
 
-pub fn secret_get(account: &str) -> Option<Vec<u8>> {
-    SECRETS.lock().unwrap().as_ref().and_then(|m| m.get(account).cloned())
+pub fn secret_get(account: &str) -> Result<Option<Vec<u8>>, String> {
+    Ok(SECRETS.lock().unwrap().as_ref().and_then(|m| m.get(account).cloned()))
 }
 
 pub fn secret_set(account: &str, value: &[u8]) -> Result<(), String> {

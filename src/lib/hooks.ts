@@ -22,14 +22,22 @@ export function useSettings() {
   }, []);
 
   const update = useCallback(async (change: (draft: Settings) => void) => {
-    if (!latest.current) return;
-    const draft = structuredClone(latest.current);
+    const before = latest.current;
+    if (!before) return;
+    const draft = structuredClone(before);
     change(draft);
     latest.current = draft;
     setLocal(draft);
-    const saved = await saveSettings(draft);
-    latest.current = saved;
-    setLocal(saved);
+    let saved = before;
+    try {
+      saved = await saveSettings(draft);
+    } catch (e) {
+      // Closing the Touch ID window just leaves things as they were.
+      if (e !== "cancelled") throw e;
+    } finally {
+      latest.current = saved;
+      setLocal(saved);
+    }
   }, []);
 
   return { settings, update };

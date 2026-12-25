@@ -49,8 +49,24 @@ let deleted: Item[] = [];
 let cleared: Item[] = [];
 let kept = false;
 let mayPaste = false;
+let unlocked = false;
 let queue: QueueState = { collecting: false, left: 0, total: 0 };
 let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
+
+function lockNow() {
+  const all = settings.privacy.lock === "all" || settings.state.hidden;
+  return { all: all && !unlocked, private: (all || settings.privacy.lock === "private") && !unlocked };
+}
+
+function lockChanged() {
+  bus.emit("lock:changed", lockNow());
+  bus.emit("items:changed");
+}
+bus.on("shelf:close", () => {
+  if (!unlocked || settings.privacy.lockAfterMin) return;
+  unlocked = false;
+  lockChanged();
+});
 
 function setQueue(q: QueueState) {
   queue = q;
@@ -103,13 +119,46 @@ function list(q: ListQuery): Item[] {
 export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const a = args as Record<string, any>;
   const r = (v: unknown) => v as T;
+  const item = () => items.find((i) => i.id === a.id);
+  if (["get_item_full", "get_item_text", "copy_item", "paste_item"].includes(cmd) && (lockNow().all || (lockNow().private && item()?.sensitive))) throw "locked";
   switch (cmd) {
+    case "lock_state":
+      return r(lockNow());
+    case "unlock":
+      await new Promise((ok) => window.setTimeout(ok, 500));
+      unlocked = true;
+      settings = { ...settings, state: { ...settings.state, hidden: false } };
+      bus.emit("settings:changed", settings);
+      lockChanged();
+      return r(null);
+    case "hide_everything":
+      confirm({ kind: "cleared", label: "Everything is hidden", preview: "Clipboard cleared" });
+      settings = { ...settings, state: { ...settings.state, hidden: true } };
+      unlocked = false;
+      bus.emit("shelf:close");
+      bus.emit("settings:changed", settings);
+      lockChanged();
+      return r(null);
+    case "privacy_report":
+      return r({
+        items: items.length, private: items.filter((i) => i.sensitive).length, bytes: 4_300_000, saved: true,
+        tallies: [
+          { what: "since", n: 0, lastAt: now - 9 * 86_400_000 }, { what: "private", n: 14, lastAt: now - 3_600_000 },
+          { what: "password", n: 6, lastAt: now - 7_200_000 }, { what: "ignored", n: 3, lastAt: now - 7_200_000 },
+          { what: "cleared", n: 11, lastAt: now - 3_600_000 }, { what: "licence", n: 2, lastAt: now - 2 * 86_400_000 },
+        ],
+      });
     case "get_settings":
       return r(settings);
-    case "set_settings":
+    case "set_settings": {
+      const rank = ["off", "private", "all"];
+      if (rank.indexOf(a.settings.privacy.lock) < rank.indexOf(settings.privacy.lock) && lockNow().private) throw "locked";
+      const lock = settings.privacy.lock;
       settings = a.settings;
       bus.emit("settings:changed", settings);
+      if (lock !== settings.privacy.lock) lockChanged();
       return r(settings);
+    }
     case "set_paused":
       settings = { ...settings, state: { ...settings.state, paused: a.paused } };
       bus.emit("settings:changed", settings);
@@ -119,7 +168,8 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case "app_info":
       return r({ version: "0.1.0 (browser preview)", pro: license.valid, dataDir: "~/Library/Application Support/com.notchboard.app" });
     case "get_items":
-      return r(list(a.query));
+      if (lockNow().all) return r([]);
+      return r(list(a.query).map((i) => (i.sensitive && lockNow().private ? { ...i, preview: "", snippet: "" } : i)));
     case "get_counts": {
       const n = (f: ListQuery["filter"]) => list({ filter: f, limit: 999, offset: 0 }).length;
       return r({ link: n("link"), image: n("image"), file: n("file"), code: n("code"), color: n("color"), pinned: n("pinned"), todo: items.filter((i) => i.kind === "task" && !i.done).length });

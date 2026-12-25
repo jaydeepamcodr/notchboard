@@ -36,12 +36,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let pause_label = if s.state.paused { "Resume Recording" } else { "Pause Recording" };
     let pause = MenuItem::with_id(app, "pause", pause_label, true, accel(&s.shortcuts.pause))?;
 
+    let hide = MenuItem::with_id(app, "hide", "Hide Everything Now", !s.state.hidden, accel(&s.shortcuts.hide))?;
+    let locked = crate::lock::is_locked(&state);
+
     let recent = Submenu::with_id(app, "recent", "Recent", true)?;
-    let items = state
-        .store()
-        .list(&ListQuery { filter: "all".into(), limit: 5, ..Default::default() }, now_ms())
-        .unwrap_or_default();
-    if items.is_empty() {
+    let query = ListQuery { filter: "all".into(), limit: 5, ..Default::default() };
+    let items = if locked { vec![] } else { state.store().list(&query, now_ms()).unwrap_or_default() };
+    if locked {
+        recent.append(&MenuItem::with_id(app, "unlock", "Unlock…", true, None::<&str>)?)?;
+    } else if items.is_empty() {
         recent.append(&MenuItem::with_id(app, "recent-empty", "Nothing copied yet", false, None::<&str>)?)?;
     }
     for it in items {
@@ -54,12 +57,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let quit = MenuItem::with_id(app, "quit", "Quit Notchboard", true, Some("CmdOrCtrl+Q"))?;
     let sep = || PredefinedMenuItem::separator(app);
 
-    let menu = Menu::with_items(app, &[&open, &capture, &sep()?, &pause, &sep()?, &recent, &clear, &sep()?, &settings])?;
+    let menu = Menu::with_items(app, &[&open, &capture, &sep()?, &pause, &hide, &sep()?, &recent, &clear, &sep()?, &settings])?;
     if !pro {
         menu.append(&MenuItem::with_id(app, "pro", "Unlock Pro…", true, None::<&str>)?)?;
     }
     if state.store().can_undo_clear() {
-        menu.insert(&MenuItem::with_id(app, "undo-clear", "Undo Clear History", true, None::<&str>)?, 7)?;
+        menu.insert(&MenuItem::with_id(app, "undo-clear", "Undo Clear History", true, None::<&str>)?, 8)?;
     }
     menu.append(&sep()?)?;
     menu.append(&quit)?;
@@ -79,6 +82,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         "open" => shelf::open(app, Via::Tray),
         "capture" => shelf::open(app, Via::Capture),
         "pause" => toggle_pause(app),
+        "hide" => crate::lock::hide_everything(app),
+        "unlock" => {
+            let app = app.clone();
+            std::thread::spawn(move || crate::lock::unlock(&app));
+        }
         "clear" => confirm_clear(app),
         "undo-clear" => {
             let _ = crate::commands::undo_clear(app.clone(), app.state());
@@ -88,7 +96,9 @@ fn on_menu(app: &AppHandle, id: &str) {
         "quit" => app.exit(0),
         other => {
             if let Some(item) = other.strip_prefix("recent:") {
-                let _ = crate::ingest::write_item(app, item, false);
+                if crate::ingest::write_item(app, item, false).is_err_and(|e| e == "locked") {
+                    crate::ingest::warn(app, "That card is locked", Some("Open Notchboard to unlock".into()));
+                }
             }
         }
     }

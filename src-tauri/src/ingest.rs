@@ -51,6 +51,7 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
             state.shelf.copied();
             log::info!("sensitive copy ({kind:?})");
             state.guard_clipboard(cc);
+            let _ = state.store().tally(if kind == SensitiveKind::Concealed { "password" } else { "private" }, now_ms());
             if s.history.enabled && kind != SensitiveKind::Concealed && s.privacy.sensitive_mode != SensitiveMode::DontStore {
                 if let Some(t) = cap.raw.text.as_deref() {
                     let mut item = base_item(Kind::Text, &cap.raw);
@@ -232,6 +233,9 @@ pub fn store_item(app: &AppHandle, s: &Settings, item: NewItem, fetch_title: boo
 
 pub fn emit_confirm(app: &AppHandle, s: &Settings, p: ConfirmPayload) {
     let state = app.state::<AppState>();
+    if s.state.hidden && p.kind != notchboard_core::types::ConfirmKind::Warning {
+        return;
+    }
     let extra = if p.kind == notchboard_core::types::ConfirmKind::Sensitive { 1000 } else { 0 };
     state.shelf.confirm_shown(s.confirm.duration_ms as u64 + extra);
     let _ = app.emit("clip:confirm", &p);
@@ -254,6 +258,7 @@ pub fn emit_confirm(app: &AppHandle, s: &Settings, p: ConfirmPayload) {
 pub fn cleared(app: &AppHandle, new_cc: isize) {
     let state = app.state::<AppState>();
     state.record_own_write(new_cc);
+    let _ = state.store().tally("cleared", now_ms());
     let s = state.settings();
     if s.confirm.enabled {
         emit_confirm(app, &s, confirm::cleared());
@@ -267,6 +272,7 @@ pub fn write_item(app: &AppHandle, id: &str, plain: bool) -> Result<bool, String
     let plain = plain || (state.is_pro() && s.history.plain_text_default);
     let full = state.store().get_full(id).map_err(|e| e.to_string())?;
     let Some(full) = full else { return Ok(false) };
+    crate::lock::check(&state, full.item.sensitive)?;
     let w = match full.item.kind {
         Kind::Image => ClipWrite::Image { png: full.image_png.ok_or("image file missing")? },
         Kind::File => ClipWrite::Files { paths: full.item.files.iter().filter(|f| f.exists).map(|f| f.path.clone()).collect() },

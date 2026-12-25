@@ -15,6 +15,8 @@ export default function ClipboardTab({ s, update, pro }: TabProps) {
   const off = !h.enabled;
   const [msg, setMsg] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
+  /** The password form: for a new backup, or to open the one at this path. */
+  const [form, setForm] = useState<"new" | { open: string } | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
 
   async function clear(keepPinned: boolean) {
@@ -39,27 +41,34 @@ export default function ClipboardTab({ s, update, pro }: TabProps) {
     }
   }
 
-  async function backup() {
+  async function backup(password?: string) {
     if (!isTauri) return setMsg("Export works in the Mac app.");
     const path = await saveDialog({ defaultPath: "Notchboard-backup.json", filters: [{ name: "JSON", extensions: ["json"] }] });
     if (!path) return;
     try {
-      await api.exportHistory(path);
-      setMsg("Backup saved.");
+      await api.exportHistory(path, password);
+      setForm(null);
+      setMsg(password ? "Backup saved. Only your password opens it, and we can't recover it." : "Backup saved. Anyone who has the file can read it.");
     } catch (e) {
-      setMsg(api.errorText(e));
+      if (e !== "cancelled") setMsg(api.errorText(e));
     }
   }
 
   async function restore() {
     if (!isTauri) return setMsg("Import works in the Mac app.");
     const path = await openDialog({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
-    if (!path || Array.isArray(path)) return;
+    if (path && !Array.isArray(path)) await read(path);
+  }
+
+  async function read(path: string, password?: string) {
     try {
-      const n = await api.importHistory(path);
+      const n = await api.importHistory(path, password);
+      setForm(null);
       setMsg(`Imported ${n} items.`);
     } catch (e) {
-      setMsg(api.errorText(e));
+      const text = api.errorText(e);
+      if (text === "password_needed" || text === "wrong_password") setForm({ open: path });
+      setMsg(text === "wrong_password" ? "That password doesn't open this backup." : text === "password_needed" ? null : text);
     }
   }
 
@@ -135,14 +144,22 @@ export default function ClipboardTab({ s, update, pro }: TabProps) {
             Delete all
           </Button>
         </Row>
-        <Row label="Backup" pro locked={!pro} hint="Export or import the whole history as a JSON file.">
-          <Button disabled={!pro} onClick={() => void backup()}>
+        <Row label="Backup" pro locked={!pro} hint="Your texts, notes and links in one file. Images, files and private cards are left out.">
+          <Button disabled={!pro} onClick={() => setForm("new")}>
             Export…
           </Button>
           <Button disabled={!pro} onClick={() => void restore()}>
             Import…
           </Button>
         </Row>
+        {form && pro && (
+          <BackupPassword
+            key={form === "new" ? "new" : form.open}
+            fresh={form === "new"}
+            onDone={(password) => (form === "new" ? backup(password) : read(form.open, password))}
+            onClose={() => setForm(null)}
+          />
+        )}
       </Section>
 
       <Advanced>
@@ -216,5 +233,55 @@ function Collections() {
       </form>
       {error && <p className="text-[11px] text-red-500">{error}</p>}
     </div>
+  );
+}
+
+const MIN_PASSWORD = 8;
+
+function BackupPassword({ fresh, onDone, onClose }: { fresh: boolean; onDone: (password?: string) => Promise<void>; onClose: () => void }) {
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const short = fresh && password.length < MIN_PASSWORD;
+  const differs = fresh && again !== password;
+  const input = "w-44 rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none focus:ring-2 focus:ring-brand/40 dark:border-white/10 dark:bg-white/10";
+
+  async function done(p?: string) {
+    setBusy(true);
+    await onDone(p);
+    setBusy(false);
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-2.5 px-3.5 py-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (password && !short && !differs && !busy) void done(password);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && onClose()}
+    >
+      <div className="text-[13px]">{fresh ? "Choose a password for this backup" : "This backup has a password"}</div>
+      <div className="flex gap-2">
+        <input autoFocus type="password" autoComplete="off" aria-label="Password" placeholder="Password" className={input} value={password} onChange={(e) => setPassword(e.target.value)} />
+        {fresh && <input type="password" autoComplete="off" aria-label="Password again" placeholder="Again" className={input} value={again} onChange={(e) => setAgain(e.target.value)} />}
+      </div>
+      {fresh && (
+        <div className="text-[11px] text-black/60 dark:text-white/60">
+          {password && short ? `Use at least ${MIN_PASSWORD} characters.` : again && differs ? "The two are not the same yet." : "Without it nobody can open the backup, and we can't recover it."}
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <button type="submit" className="btn btn-primary" disabled={!password || short || differs || busy}>
+          {busy ? "Working…" : fresh ? "Save backup…" : "Open backup"}
+        </button>
+        <Button onClick={onClose}>Cancel</Button>
+        {fresh && (
+          <button type="button" className="ml-auto text-[12px] text-black/60 underline underline-offset-2 dark:text-white/60" disabled={busy} onClick={() => void done()}>
+            Save without a password
+          </button>
+        )}
+      </div>
+    </form>
   );
 }

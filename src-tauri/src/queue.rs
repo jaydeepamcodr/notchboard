@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
-use crate::{commands, ingest, platform, shortcuts};
+use crate::{commands, ingest, lock, platform, shortcuts};
 
 #[derive(Default)]
 pub struct Queue {
@@ -39,7 +39,7 @@ pub fn view(app: &AppHandle) -> QueueView {
         let q = state.queue.lock().unwrap();
         (q.collecting, q.ids.len(), q.total, q.ids.front().cloned())
     };
-    let next = first.and_then(|id| state.store().get(&id).ok().flatten()).map(|i| i.preview);
+    let next = first.filter(|_| !lock::is_locked(&state)).and_then(|id| state.store().get(&id).ok().flatten()).map(|i| if i.sensitive { "••••••".into() } else { i.preview });
     QueueView { collecting, left, total, next }
 }
 
@@ -88,6 +88,11 @@ pub fn paste_next(app: &AppHandle) {
         return commands::ask_to_paste(app);
     }
     let state = app.state::<AppState>();
+    let first = state.queue.lock().unwrap().ids.front().cloned();
+    let private = first.and_then(|id| state.store().get(&id).ok().flatten()).is_some_and(|i| i.sensitive);
+    if lock::check(&state, private).is_err() {
+        return ingest::warn(app, "Notchboard is locked", Some("Open it to unlock".into()));
+    }
     let pasted = loop {
         let next = state.queue.lock().unwrap().ids.pop_front();
         let Some(id) = next else { break false };

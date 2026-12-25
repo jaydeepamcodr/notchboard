@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getGeometry, getItems, getReminder, shelfClose } from "../../lib/api";
+import { getGeometry, getItems, getReminder, lockState, shelfClose } from "../../lib/api";
 import { useAppearance } from "../../lib/appearance";
 import * as bus from "../../lib/bus";
-import { onConfirm, onFullscreen, onGeometry, onItemsChanged, onReminder, onShelfClose, onShelfOpen, subscribeAll } from "../../lib/events";
+import { onConfirm, onFullscreen, onGeometry, onItemsChanged, onLock, onReminder, onShelfClose, onShelfOpen, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
 import { isTauri } from "../../lib/tauri";
 import type { ConfirmPayload, Geometry, OpenVia, Reminder } from "../../lib/types";
@@ -28,6 +28,7 @@ export default function NotchApp() {
   const [shown, setShown] = useState<Shown | null>(null);
   const [shelf, setShelf] = useState<ShelfOpen | null>(null);
   const [reminder, setReminder] = useState<Reminder | null>(null);
+  const [locked, setLocked] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [badge, setBadge] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -53,6 +54,7 @@ export default function NotchApp() {
   useEffect(() => {
     getGeometry().then((g) => g && setGeometry(g));
     getReminder().then(setReminder);
+    lockState().then((l) => setLocked(l.all));
     return subscribeAll([
       onConfirm(show),
       onGeometry(setGeometry),
@@ -60,6 +62,7 @@ export default function NotchApp() {
       onShelfClose(() => setShelf(null)),
       onFullscreen(setHidden),
       onReminder(setReminder),
+      onLock((l) => setLocked(l.all)),
     ]);
   }, [show, openShelf]);
 
@@ -90,6 +93,7 @@ export default function NotchApp() {
         dark={dark}
         shown={shown}
         shelf={shelf}
+        locked={locked}
         reminder={reminder}
         badge={shelf ? 0 : badge}
       />

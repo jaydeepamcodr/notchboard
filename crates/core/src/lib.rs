@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod capture;
 pub mod classify;
 pub mod confirm;
@@ -5,6 +6,7 @@ pub mod crypto;
 pub mod images;
 pub mod license;
 pub mod markdown;
+pub mod net;
 pub mod pipeline;
 pub mod places;
 pub mod remind;

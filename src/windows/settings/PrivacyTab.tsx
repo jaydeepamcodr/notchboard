@@ -1,15 +1,30 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
 import type { RunningApp } from "../../lib/types";
+import PrivacyReport from "./PrivacyReport";
 import { Button, Row, Section, Select, SwitchRow, Advanced } from "./controls";
+import type { Settings } from "../../lib/types";
+import { shortcutLabel } from "../../lib/format";
 import type { TabProps } from "./types";
 
 const ALL_ON = { otp: true, card: true, pan: true, aadhaar: true, apiKeys: true, jwt: true, privateKey: true };
 
-export default function PrivacyTab({ s, update, pro }: TabProps) {
+export default function PrivacyTab({ s, update }: TabProps) {
   const p = s.privacy;
   const [apps, setApps] = useState<RunningApp[]>([]);
   const [pick, setPick] = useState("");
+  const [lockNote, setLockNote] = useState<string | null>(null);
+
+  /** Try the fingerprint first, so nobody locks what they can't open. */
+  async function setLock(change: (d: Settings) => void) {
+    setLockNote(null);
+    try {
+      await api.unlock();
+      await update(change);
+    } catch (e) {
+      if (e !== "cancelled") setLockNote(api.errorText(e));
+    }
+  }
 
   useEffect(() => {
     api.runningApps().then(setApps);
@@ -20,6 +35,41 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
 
   return (
     <>
+      <Section title="Lock" note={lockNote}>
+        <Row label="Ask for Touch ID" hint="Or your Mac password. It also locks when your Mac does.">
+          <Select
+            value={p.lock}
+            options={[
+              { value: "off", label: "Never" },
+              { value: "private", label: "For private cards" },
+              { value: "all", label: "To open Notchboard" },
+            ]}
+            onChange={(v) => void setLock((d) => void (d.privacy.lock = v))}
+          />
+        </Row>
+        {p.lock !== "off" && (
+          <Row label="Lock again">
+            <Select
+              value={p.lockAfterMin}
+              options={[
+                { value: 0, label: "When it closes" },
+                { value: 1, label: "1 minute after" },
+                { value: 5, label: "5 minutes after" },
+                { value: 15, label: "15 minutes after" },
+                { value: 60, label: "1 hour after" },
+              ]}
+              onChange={(v) => void setLock((d) => void (d.privacy.lockAfterMin = v))}
+            />
+          </Row>
+        )}
+        <Row
+          label="Hide everything"
+          hint={`Clears the clipboard, closes Notchboard and asks for Touch ID next time. Nothing is deleted.${s.shortcuts.hide ? ` Press ${shortcutLabel(s.shortcuts.hide)} in any app.` : ""}`}
+        >
+          <Button onClick={() => void api.hideEverything()}>Hide now</Button>
+        </Row>
+      </Section>
+
       <Section title="Sensitive copies">
         <SwitchRow
           label="Protect sensitive copies"
@@ -90,20 +140,12 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
         </Row>
       </Section>
 
-      <Section title="Screen sharing and storage">
+      <Section title="Screen sharing">
         <SwitchRow
           label="Hide Notchboard from screenshots and screen sharing"
           hint="Some recording tools ignore this; check with yours before a call."
           checked={p.hideFromCapture}
           onChange={(v) => update((d) => void (d.privacy.hideFromCapture = v))}
-        />
-        <SwitchRow
-          label="Encrypt history on disk"
-          hint="AES-256 with a key kept in your Keychain. Existing items are re-written in the background."
-          pro
-          locked={!pro}
-          checked={p.encryptHistory}
-          onChange={(v) => update((d) => void (d.privacy.encryptHistory = v))}
         />
       </Section>
 
@@ -122,6 +164,8 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
           )}
         </Row>
       </Section>
+
+      <PrivacyReport s={s} />
 
       <Advanced>
         <Section>

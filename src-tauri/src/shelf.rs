@@ -70,6 +70,11 @@ impl ShelfState {
         self.own_drag.store(true, Ordering::Relaxed);
     }
 
+    /// Don't close until the pointer has been inside again.
+    pub fn disarm(&self) {
+        self.armed.store(false, Ordering::Relaxed);
+    }
+
     pub fn copied(&self) {
         *self.copied_at.lock().unwrap() = Some(Instant::now());
     }
@@ -139,7 +144,7 @@ pub fn open(app: &AppHandle, via: Via) {
     let state = app.state::<AppState>();
     let s = state.settings();
     let mut smart = None;
-    if !s.notch.enabled || state.is_hidden() {
+    if !s.notch.enabled || state.is_hidden() || (s.state.hidden && matches!(via, Via::Hover | Via::Drop)) {
         return;
     }
     let Some(w) = app.get_webview_window("notch") else { return };
@@ -147,12 +152,13 @@ pub fn open(app: &AppHandle, via: Via) {
         let own = std::process::id() as i32;
         if let Some(pid) = platform::frontmost_pid().filter(|p| *p != own) {
             state.shelf.prev_pid.store(pid, Ordering::Relaxed);
-            if matches!(via, Via::Hover | Via::Hotkey | Via::Click | Via::Tray) {
+            if matches!(via, Via::Hover | Via::Hotkey | Via::Click | Via::Tray) && !crate::lock::is_locked(&state) {
                 // With the keyboard the first key pastes or searches; Notes and Replies start with a form to write in.
                 smart = smart_pocket(&state, &s, pid).filter(|(p, _)| via != Via::Hotkey || !matches!(p.as_str(), "notes" | "replies"));
             }
         }
         state.shelf.open.store(true, Ordering::Relaxed);
+        crate::lock::shelf_opened(&state);
         state.shelf.armed.store(matches!(via, Via::Hover | Via::Drop), Ordering::Relaxed);
         let _ = w.set_ignore_cursor_events(false);
     }
@@ -178,6 +184,15 @@ pub fn close(app: &AppHandle, restore_focus: bool) {
     let _ = app.emit("shelf:close", ());
     if restore_focus {
         hand_back_focus(&state);
+    }
+    crate::lock::shelf_closed(app);
+}
+
+/// The system's Touch ID window took the keyboard: get it back.
+pub fn take_focus(app: &AppHandle) {
+    if let (true, Some(w)) = (app.state::<AppState>().shelf.is_open(), app.get_webview_window("notch")) {
+        platform::activate_self(app);
+        let _ = w.set_focus();
     }
 }
 
@@ -212,6 +227,9 @@ pub fn toggle(app: &AppHandle, via: Via) {
 /// The notch window lost focus (user clicked another app).
 pub fn on_blur(app: &AppHandle) {
     let state = app.state::<AppState>();
+    if state.lock.is_asking() {
+        return;
+    }
     if state.shelf.is_open() && !state.shelf.interactive.load(Ordering::Relaxed) && !state.shelf.kept.load(Ordering::Relaxed) {
         close(app, false);
     }
@@ -344,6 +362,7 @@ pub fn watch_hover(app: AppHandle) {
                             outside_since = None;
                         } else if state.shelf.armed.load(Ordering::Relaxed)
                             && !state.shelf.interactive.load(Ordering::Relaxed)
+                            && !state.lock.is_asking()
                             && !kept
                         {
                             let since = *outside_since.get_or_insert_with(Instant::now);

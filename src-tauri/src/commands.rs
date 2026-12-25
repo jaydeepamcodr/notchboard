@@ -5,6 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use base64::Engine;
+use notchboard_core::backup;
 use notchboard_core::capture;
 use notchboard_core::confirm;
 use notchboard_core::license::LicenseStatus;
@@ -12,15 +13,17 @@ use notchboard_core::images;
 use notchboard_core::now_ms;
 use notchboard_core::remind;
 use notchboard_core::settings::{Settings, FREE_MAX_PINS, FREE_MAX_REMINDERS, FREE_MAX_REPLIES};
-use notchboard_core::store::{hash_content, Collection, Counts, Item, ListQuery, Meta, NewItem, PinResult};
+use notchboard_core::store::{hash_content, Collection, Counts, Full, Item, ListQuery, Meta, NewItem, PinResult, Tally};
 use notchboard_core::transform;
 use notchboard_core::types::{ConfirmKind, Geometry, Kind};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::files::write_private;
 use crate::ingest;
 use crate::latest::{self, LatestFiles};
+use crate::lock::{self, LockView};
 use crate::platform;
 use crate::queue::{self, QueueView};
 use crate::reminders::{self, Reminder};
@@ -41,7 +44,10 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn set_settings(app: AppHandle, settings: Settings) -> Res<Settings> {
+pub fn set_settings(app: AppHandle, state: State<'_, AppState>, mut settings: Settings) -> Res<Settings> {
+    // Only unlocking shows everything again; the settings window may be older than that.
+    settings.state.hidden = state.settings().state.hidden;
+    lock::check_change(&state, &settings)?;
     crate::settings::update(&app, settings)
 }
 
@@ -134,7 +140,54 @@ pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>, choices: On
     Ok(())
 }
 
+// ---------- lock and privacy ----------
+
+#[tauri::command]
+pub fn lock_state(state: State<'_, AppState>) -> LockView {
+    lock::view(&state)
+}
+
+#[tauri::command(async)]
+pub fn unlock(app: AppHandle) -> Res<()> {
+    lock::unlock(&app)
+}
+
+#[tauri::command]
+pub fn hide_everything(app: AppHandle) {
+    lock::hide_everything(&app);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyReport {
+    items: i64,
+    private: i64,
+    bytes: u64,
+    /// False when macOS did not give the key: copies are only kept until the app quits.
+    saved: bool,
+    tallies: Vec<Tally>,
+}
+
+#[tauri::command(async)]
+pub fn privacy_report(state: State<'_, AppState>) -> Res<PrivacyReport> {
+    let store = state.store();
+    Ok(PrivacyReport {
+        items: store.count().map_err(err)?,
+        private: store.count_private(now_ms()).map_err(err)?,
+        bytes: store.bytes(),
+        saved: state.saved,
+        tallies: store.tallies().map_err(err)?,
+    })
+}
+
 // ---------- items ----------
+
+/// Everything in a card, unless it is locked.
+fn read_full(state: &AppState, id: &str) -> Res<Option<Full>> {
+    let full = state.store().get_full(id).map_err(err)?;
+    lock::check(state, full.as_ref().is_some_and(|f| f.item.sensitive))?;
+    Ok(full)
+}
 
 #[tauri::command]
 pub fn get_items(state: State<'_, AppState>, query: ListQuery) -> Res<Vec<Item>> {
@@ -142,11 +195,24 @@ pub fn get_items(state: State<'_, AppState>, query: ListQuery) -> Res<Vec<Item>>
     if !state.is_pro() {
         q.collection_id = None;
     }
-    state.store().list(&q, now_ms()).map_err(err)
+    if lock::is_locked(&state) {
+        return Ok(vec![]);
+    }
+    let mut items = state.store().list(&q, now_ms()).map_err(err)?;
+    if lock::hides_private(&state) {
+        for i in items.iter_mut().filter(|i| i.sensitive) {
+            i.preview.clear();
+            i.snippet.clear();
+        }
+    }
+    Ok(items)
 }
 
 #[tauri::command]
 pub fn get_counts(state: State<'_, AppState>) -> Res<Counts> {
+    if lock::is_locked(&state) {
+        return Ok(Counts::default());
+    }
     state.store().counts(now_ms()).map_err(err)
 }
 
@@ -159,7 +225,7 @@ pub struct FullView {
 
 #[tauri::command]
 pub fn get_item_full(state: State<'_, AppState>, id: String) -> Res<Option<FullView>> {
-    let full = state.store().get_full(&id).map_err(err)?;
+    let full = read_full(&state, &id)?;
     Ok(full.map(|f| FullView {
         text: f.text.map(|t| t.chars().take(5000).collect()),
         image: f.image_png.map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))),
@@ -169,7 +235,7 @@ pub fn get_item_full(state: State<'_, AppState>, id: String) -> Res<Option<FullV
 /// All of the text, for editing or combining. `get_item_full` only returns enough to show.
 #[tauri::command]
 pub fn get_item_text(state: State<'_, AppState>, id: String) -> Res<String> {
-    state.store().get_full(&id).map_err(err)?.and_then(|f| f.text).ok_or("Item no longer exists".into())
+    read_full(&state, &id)?.and_then(|f| f.text).ok_or("Item no longer exists".into())
 }
 
 #[derive(Serialize)]
@@ -182,6 +248,7 @@ pub struct FileThumb {
 /// What Finder shows for the first file of a card.
 #[tauri::command(async)]
 pub fn file_thumb(state: State<'_, AppState>, id: String, large: bool) -> Res<Option<FileThumb>> {
+    lock::check(&state, false)?;
     let file = state.store().get(&id).map_err(err)?.and_then(|i| i.files.into_iter().find(|f| f.exists));
     let thumb = file.and_then(|f| platform::file_thumbnail(&f.path, if large { 1200.0 } else { 640.0 }));
     Ok(thumb.map(|(png, icon)| FileThumb {
@@ -204,7 +271,7 @@ pub fn copy_item(app: AppHandle, state: State<'_, AppState>, id: String, plain: 
 
 #[tauri::command(async)]
 pub fn latest_files(state: State<'_, AppState>) -> Res<LatestFiles> {
-    if !state.settings().history.latest_files {
+    if !state.settings().history.latest_files || lock::is_locked(&state) {
         return Ok(LatestFiles::default());
     }
     Ok(latest::find())
@@ -293,6 +360,7 @@ pub fn paste_last(app: &AppHandle) {
     if let Some(id) = id {
         match paste(app, &id, false, false) {
             Err(e) if e == "no_accessibility" => ask_to_paste(app),
+            Err(e) if e == "locked" => ingest::warn(app, "Notchboard is locked", Some("Open it to unlock".into())),
             _ => {}
         }
     }
@@ -707,7 +775,7 @@ pub fn copy_image_text(app: AppHandle, state: State<'_, AppState>, id: String) -
     if !s.history.image_text {
         return Err("Copying text from images is turned off in Settings".into());
     }
-    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let full = read_full(&state, &id)?.ok_or("Item no longer exists")?;
     let bytes = match (&full.item.kind, full.item.files.as_slice()) {
         (Kind::File, [f]) => {
             if !images::is_image_name(&f.name) {
@@ -731,7 +799,7 @@ pub fn fix_text(app: AppHandle, state: State<'_, AppState>, id: String, fix: Str
     if !state.is_pro() {
         return Err("pro_required".into());
     }
-    let text = state.store().get_full(&id).map_err(err)?.and_then(|f| f.text).ok_or("Item no longer exists")?;
+    let text = read_full(&state, &id)?.and_then(|f| f.text).ok_or("Item no longer exists")?;
     let text = transform::apply(&fix, &text)?;
     copy_result(&app, text);
     Ok(())
@@ -846,7 +914,7 @@ fn generic_icon(state: &AppState) -> String {
 #[tauri::command]
 pub fn prepare_drag(state: State<'_, AppState>, id: String) -> Res<DragPayload> {
     state.shelf.own_drag_started();
-    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let full = read_full(&state, &id)?.ok_or("Item no longer exists")?;
     match full.item.kind {
         Kind::File => {
             let paths: Vec<String> = full.item.files.iter().filter(|f| f.exists).map(|f| f.path.clone()).collect();
@@ -857,19 +925,13 @@ pub fn prepare_drag(state: State<'_, AppState>, id: String) -> Res<DragPayload> 
         }
         Kind::Image => {
             let dir = drag_dir(&state);
-            let path = match full.image_path {
-                Some(p) => p,
-                None => {
-                    let p = dir.join(format!("{id}.png"));
-                    fs::write(&p, full.image_png.ok_or("image file missing")?).map_err(err)?;
-                    p
-                }
-            };
+            let path = dir.join(format!("{id}.png"));
+            write_private(&path, &full.image_png.ok_or("image file missing")?).map_err(err)?;
             let icon = match full.item.thumb.as_deref().and_then(|t| t.strip_prefix("data:image/png;base64,")) {
                 Some(b64) => {
                     let p = dir.join(format!("{id}-thumb.png"));
                     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(err)?;
-                    fs::write(&p, bytes).map_err(err)?;
+                    write_private(&p, &bytes).map_err(err)?;
                     p.to_string_lossy().into_owned()
                 }
                 None => generic_icon(&state),
@@ -882,7 +944,7 @@ pub fn prepare_drag(state: State<'_, AppState>, id: String) -> Res<DragPayload> 
 
 #[tauri::command]
 pub fn open_link(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
-    let url = state.store().get_full(&id).map_err(err)?.and_then(|f| f.text).ok_or("No link")?;
+    let url = read_full(&state, &id)?.and_then(|f| f.text).ok_or("No link")?;
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Not a web link".into());
     }
@@ -899,7 +961,7 @@ pub fn copy_text(text: String) {
 /// Copy the paths of a file card as text. This is a new copy, so it goes into history like any other.
 #[tauri::command]
 pub fn copy_file_path(state: State<'_, AppState>, id: String) -> Res<()> {
-    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let full = read_full(&state, &id)?.ok_or("Item no longer exists")?;
     let paths: Vec<String> = full.item.files.iter().map(|f| f.path.clone()).collect();
     if paths.is_empty() {
         return Err("No file path".into());
@@ -911,12 +973,12 @@ pub fn copy_file_path(state: State<'_, AppState>, id: String) -> Res<()> {
 /// Open a card's files, or a copy of its image, in the app macOS uses for them.
 #[tauri::command]
 pub fn open_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
-    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let full = read_full(&state, &id)?.ok_or("Item no longer exists")?;
     let paths: Vec<String> = if full.item.kind == Kind::Image {
         let dir = drag_dir(&state).join(&id);
         fs::create_dir_all(&dir).map_err(err)?;
         let path = dir.join("Image.png");
-        fs::write(&path, full.image_png.ok_or("image file missing")?).map_err(err)?;
+        write_private(&path, &full.image_png.ok_or("image file missing")?).map_err(err)?;
         vec![path.to_string_lossy().into_owned()]
     } else {
         full.item.files.into_iter().filter(|f| f.exists).map(|f| f.path).collect()
@@ -933,14 +995,13 @@ pub fn open_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<
 
 #[tauri::command]
 pub fn reveal_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
-    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let full = read_full(&state, &id)?.ok_or("Item no longer exists")?;
     let path = full
         .item
         .files
         .iter()
         .find(|f| f.exists)
         .map(|f| PathBuf::from(&f.path))
-        .or(full.image_path)
         .ok_or("Nothing to show in Finder")?;
     shelf::finish(&app, false);
     app.opener().reveal_item_in_dir(path).map_err(err)
@@ -1058,21 +1119,27 @@ pub async fn test_export(app: AppHandle) -> Res<()> {
 
 // ---------- backup ----------
 
-#[tauri::command]
-pub fn export_history(state: State<'_, AppState>, path: String) -> Res<()> {
+/// With a password the file is encrypted; without one everybody can read it.
+#[tauri::command(async)]
+pub fn export_history(state: State<'_, AppState>, path: String, password: Option<String>) -> Res<()> {
     if !state.is_pro() {
         return Err("pro_required".into());
     }
+    lock::check(&state, false)?;
     let json = state.store().export_json().map_err(err)?;
-    fs::write(path, json).map_err(err)
+    let file = match password {
+        Some(p) => backup::lock(&json, &p)?,
+        None => json,
+    };
+    write_private(&PathBuf::from(path), file.as_bytes()).map_err(err)
 }
 
-#[tauri::command]
-pub fn import_history(app: AppHandle, state: State<'_, AppState>, path: String) -> Res<usize> {
+#[tauri::command(async)]
+pub fn import_history(app: AppHandle, state: State<'_, AppState>, path: String, password: Option<String>) -> Res<usize> {
     if !state.is_pro() {
         return Err("pro_required".into());
     }
-    let json = fs::read_to_string(path).map_err(err)?;
+    let json = backup::open(&fs::read_to_string(path).map_err(err)?, password.as_deref())?;
     let n = state.store().import_json(&json, now_ms()).map_err(err)?;
     let _ = app.emit("items:changed", ());
     let _ = app.emit("collections:changed", ());

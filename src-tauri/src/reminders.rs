@@ -30,7 +30,7 @@ pub fn watch(app: AppHandle) {
 pub fn check(app: &AppHandle) {
     let state = app.state::<AppState>();
     let s = state.settings();
-    let on = s.notch.enabled && s.capture.enabled && s.capture.reminders;
+    let on = !s.state.hidden && s.notch.enabled && s.capture.enabled && s.capture.reminders;
     let due = if on { state.store().due_reminder(now_ms()).ok().flatten() } else { None };
     let due = due.map(|i| Reminder { text: text::preview(&i.snippet, 120), at: i.remind_at.unwrap_or_default(), id: i.id });
     let fresh = {

@@ -340,7 +340,10 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const handleError = useCallback(
     (e: unknown) => {
       const msg = api.errorText(e);
-      if (msg === "no_accessibility") {
+      if (msg === "cancelled") return;
+      if (msg === "locked") {
+        say("Unlock Notchboard first.");
+      } else if (msg === "no_accessibility") {
         say("Copied. Press ⌘V to paste it.", { label: "Paste for me", run: () => setAskPaste({ item: null }) });
       } else if (msg === "pin_limit") {
         say("Free plan keeps 3 pins.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });

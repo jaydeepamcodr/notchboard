@@ -1,5 +1,6 @@
 use aes_gcm::aead::{Aead, Generate, Key, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
+use sha2::{Digest, Sha256};
 
 const NONCE_LEN: usize = 12;
 
@@ -7,6 +8,11 @@ const NONCE_LEN: usize = 12;
 #[derive(Clone)]
 pub struct Cipher {
     inner: Aes256Gcm,
+}
+
+/// A second key made from the same secret, for another use.
+pub fn subkey(key: &[u8], purpose: &str) -> Vec<u8> {
+    Sha256::new().chain_update(purpose).chain_update([0]).chain_update(key).finalize().to_vec()
 }
 
 impl Cipher {

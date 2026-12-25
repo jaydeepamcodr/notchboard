@@ -36,6 +36,7 @@ pub fn watch(app: AppHandle) {
             thread::sleep(Duration::from_secs(1));
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
+                crate::lock::watch(&handle);
                 place(&handle);
                 check_fullscreen(&handle);
             });

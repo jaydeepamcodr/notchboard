@@ -4,6 +4,7 @@ import { Pause } from "../../components/icons";
 import { onColor } from "../../components/brand";
 import ConfirmView from "./ConfirmView";
 import type { ShelfOpen, Shown } from "./NotchApp";
+import LockScreen from "./LockScreen";
 import ReminderView, { REMINDER_H, REMINDER_W } from "./ReminderView";
 import Shelf from "./Shelf";
 
@@ -24,6 +25,7 @@ interface Props {
   dark: boolean;
   shown: Shown | null;
   shelf: ShelfOpen | null;
+  locked: boolean;
   reminder: Reminder | null;
   badge: number;
 }
@@ -77,7 +79,7 @@ function Ear({ side, show }: { side: "left" | "right"; show: boolean }) {
   );
 }
 
-export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, reminder, badge }: Props) {
+export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, locked, reminder, badge }: Props) {
   const reduceMotion = useReducedMotion();
   const reminding = reminder !== null && !shelf;
   const confirming = shown !== null && !shelf && !reminding && s.confirm.enabled;
@@ -152,7 +154,11 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
                   <SheetCorner side="right" />
                 </>
               )}
-              <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} pocket={shelf.pocket} app={shelf.app} openCount={shelf.count} toast={shown} />
+              {locked ? (
+                <LockScreen settings={s} via={shelf.via} openCount={shelf.count} />
+              ) : (
+                <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} pocket={shelf.pocket} app={shelf.app} openCount={shelf.count} toast={shown} />
+              )}
             </motion.div>
           )}
         </motion.div>

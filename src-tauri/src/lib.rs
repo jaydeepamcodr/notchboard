@@ -1,9 +1,11 @@
 mod commands;
 mod export;
+mod files;
 mod ingest;
 mod latest;
 mod license;
 mod links;
+mod lock;
 mod notch;
 mod platform;
 mod queue;
@@ -13,6 +15,7 @@ mod shelf;
 mod shortcuts;
 mod state;
 mod tray;
+mod vault;
 mod windows;
 
 use std::collections::{HashMap, VecDeque};
@@ -22,8 +25,7 @@ use std::thread;
 use std::time::Duration;
 
 use notchboard_core::now_ms;
-use notchboard_core::store::Store;
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::shelf::ShelfState;
 use crate::state::{dev_pro_override, AppState};
@@ -48,12 +50,14 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let cache_dir = app.path().app_cache_dir()?;
             let _ = std::fs::remove_dir_all(cache_dir.join("drag"));
+            files::make_private(&data_dir)?;
+            files::make_private(&cache_dir)?;
 
             let license = license::load_record();
             let dev_pro = dev_pro_override();
             let pro = dev_pro || license.as_ref().is_some_and(|r| r.is_active(now_ms()));
             let settings = settings::load(&settings_path, pro);
-            let store = Store::open(&data_dir)?;
+            let (store, saved) = vault::open(&data_dir, &cache_dir)?;
 
             app.manage(AppState {
                 settings: RwLock::new(settings),
@@ -62,6 +66,8 @@ pub fn run() {
                 geometry: RwLock::new(None),
                 own_writes: Mutex::new(VecDeque::with_capacity(20)),
                 store: Mutex::new(store),
+                saved,
+                lock: lock::Lock::default(),
                 license: RwLock::new(license),
                 dev_pro,
                 shelf: ShelfState::default(),
@@ -76,7 +82,6 @@ pub fn run() {
             });
             let handle = app.handle().clone();
 
-            settings::init_encryption(&handle);
             tray::create(&handle)?;
 
             let window = app.get_webview_window("notch").expect("notch window in tauri.conf.json");
@@ -95,6 +100,9 @@ pub fn run() {
 
             if !handle.state::<AppState>().settings().state.onboarding_done {
                 windows::open_onboarding(&handle);
+            }
+            if !saved {
+                windows::open_settings(&handle, Some("privacy"));
             }
             Ok(())
         })
@@ -175,12 +183,27 @@ pub fn run() {
             commands::open_settings,
             commands::open_welcome,
             commands::drop_into,
+            commands::lock_state,
+            commands::unlock,
+            commands::hide_everything,
+            commands::privacy_report,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Notchboard");
+        .build(tauri::generate_context!())
+        .expect("error while running Notchboard")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let cache = &app.state::<AppState>().cache_dir;
+                let _ = std::fs::remove_dir_all(cache.join("drag"));
+                let _ = std::fs::remove_dir_all(cache.join("session"));
+            }
+        });
 }
 
-/// Expire and trim history on launch and every hour.
+const CLEANUP_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Long enough for the app that got a dragged picture to have read it.
+const KEEP_COPIES: Duration = Duration::from_secs(30 * 60);
+
+/// Expire and trim history and temporary copies, on launch and every few minutes.
 fn start_cleanup(app: tauri::AppHandle) {
     thread::spawn(move || loop {
         let state = app.state::<AppState>();
@@ -189,6 +212,7 @@ fn start_cleanup(app: tauri::AppHandle) {
         if let Err(e) = result {
             log::warn!("cleanup failed: {e}");
         }
-        thread::sleep(Duration::from_secs(60 * 60));
+        files::remove_older(&state.cache_dir.join("drag"), KEEP_COPIES);
+        thread::sleep(CLEANUP_EVERY);
     });
 }

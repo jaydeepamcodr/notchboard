@@ -8,6 +8,7 @@ use notchboard_core::settings::Settings;
 use notchboard_core::store::{Deleted, Store};
 use notchboard_core::types::Geometry;
 
+use crate::lock::Lock;
 use crate::queue::Queue;
 use crate::reminders::Reminder;
 use crate::shelf::ShelfState;
@@ -21,6 +22,9 @@ pub struct AppState {
     /// Clipboard change counts produced by Notchboard itself (writes, clears).
     pub own_writes: Mutex<VecDeque<isize>>,
     pub store: Mutex<Store>,
+    /// False when the saved history could not be opened, so copies are only kept until the app quits.
+    pub saved: bool,
+    pub lock: Lock,
     pub license: RwLock<Option<LicenseRecord>>,
     pub dev_pro: bool,
     pub shelf: ShelfState,

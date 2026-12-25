@@ -105,7 +105,7 @@ function Card({ item, selected, quiet, number, compact, width, height, animated,
     if (!down.current) return;
     down.current = null;
     if (item.sensitive && !revealed && !e.metaKey && !e.shiftKey) {
-      getItemFull(item.id).then((f) => setRevealed(f?.text ?? ""));
+      getItemFull(item.id).then((f) => setRevealed(f?.text ?? ""), (e) => onError(errorText(e)));
       return;
     }
     onActivate(e);

@@ -27,8 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
     autoClear: true, autoClearSec: 30,
     ignoreApps: ["com.1password.1password", "com.bitwarden.desktop", "com.apple.keychainaccess", "com.apple.Passwords"],
     patterns: { otp: true, card: true, pan: true, aadhaar: true, apiKeys: true, jwt: true, privateKey: true, entropy: false },
-    hideFromCapture: true, encryptHistory: false,
+    hideFromCapture: true, lock: "off", lockAfterMin: 0,
   },
-  shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "", pasteNext: "Alt+Shift+KeyV" },
-  state: { paused: false, onboardingDone: false, lastSeenAt: 0, tipsShown: 0 },
+  shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "", pasteNext: "Alt+Shift+KeyV", hide: "Alt+Shift+KeyX" },
+  state: { paused: false, onboardingDone: false, lastSeenAt: 0, tipsShown: 0, hidden: false },
 };

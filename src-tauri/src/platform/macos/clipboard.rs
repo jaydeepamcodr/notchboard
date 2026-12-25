@@ -32,6 +32,11 @@ pub fn start_clipboard_monitor(app: AppHandle) {
         .expect("spawn clipboard monitor");
 }
 
+/// Empty the clipboard. Returns the new change count.
+pub fn clear_clipboard() -> isize {
+    unsafe { NSPasteboard::generalPasteboard().clearContents() }
+}
+
 pub fn change_count() -> isize {
     unsafe { NSPasteboard::generalPasteboard().changeCount() }
 }
@@ -54,6 +59,7 @@ fn tick(app: &AppHandle, last: &mut isize) {
     // Never read content copied from ignored apps.
     if s.privacy.is_ignored_app(bundle.as_deref()) {
         state.guard_clipboard(cc);
+        let _ = state.store().tally("ignored", notchboard_core::now_ms());
         return;
     }
     let pb = unsafe { NSPasteboard::generalPasteboard() };

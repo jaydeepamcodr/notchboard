@@ -23,7 +23,7 @@ export default function AboutTab() {
       <Section title="Privacy">
         <Row
           label="Your clipboard never leaves your Mac"
-          hint="History is stored only on this Mac. Notchboard connects to the internet only to check your licence, and to fetch link titles if you turn that on."
+          hint="History is encrypted and stored only on this Mac. Notchboard connects to the internet only to check your licence, and to fetch link titles if you turn that on."
         />
         <Row label="Data folder" hint={info?.dataDir} />
       </Section>

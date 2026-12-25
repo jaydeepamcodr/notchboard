@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -7,7 +8,7 @@ use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::crypto::Cipher;
+use crate::crypto::{subkey, Cipher};
 use crate::text;
 use crate::images::is_image_name;
 use crate::smart;
@@ -18,12 +19,15 @@ const COLUMN_TEXT_MAX: usize = 2048;
 const SNIPPET_LEN: usize = 300;
 const PREVIEW_LEN: usize = 60;
 const SEARCH_SCAN_MAX: usize = 5000;
+const DB: &str = "notchboard.db";
 const DIRS: [&str; 4] = ["images", "thumbs", "rich", "text"];
 
 #[derive(Debug)]
 pub enum StoreError {
     Sql(rusqlite::Error),
     Io(std::io::Error),
+    /// The database cannot be opened with this key.
+    WrongKey,
     Other(String),
 }
 
@@ -32,6 +36,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::Sql(e) => write!(f, "database error: {e}"),
             StoreError::Io(e) => write!(f, "file error: {e}"),
+            StoreError::WrongKey => write!(f, "the history cannot be opened with this key"),
             StoreError::Other(e) => write!(f, "{e}"),
         }
     }
@@ -40,6 +45,9 @@ impl std::fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
+        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase) {
+            return StoreError::WrongKey;
+        }
         StoreError::Sql(e)
     }
 }
@@ -171,8 +179,6 @@ pub struct Full {
     pub rtf: Option<Vec<u8>>,
     pub html: Option<String>,
     pub image_png: Option<Vec<u8>>,
-    /// Path of the stored PNG when it is not encrypted (usable for drag-out directly).
-    pub image_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -251,7 +257,16 @@ struct Backup {
 pub struct Store {
     conn: Connection,
     dir: PathBuf,
-    cipher: Option<Cipher>,
+    cipher: Cipher,
+}
+
+/// How often something happened, for the privacy page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tally {
+    pub what: String,
+    pub n: i64,
+    pub last_at: i64,
 }
 
 /// A deleted item with everything needed to restore it.
@@ -283,13 +298,12 @@ struct RawRow {
     done: bool,
     tags_json: Option<String>,
     collection_id: Option<String>,
-    enc: bool,
     remind_at: Option<i64>,
 }
 
 const COLUMNS: &str = "id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json, meta_json, \
     source_bundle, source_name, created_at, last_used_at, use_count, pinned, sensitive, expires_at, done, tags_json, \
-    collection_id, enc, remind_at";
+    collection_id, remind_at";
 
 fn raw_row(r: &Row) -> rusqlite::Result<RawRow> {
     Ok(RawRow {
@@ -314,8 +328,7 @@ fn raw_row(r: &Row) -> rusqlite::Result<RawRow> {
         done: r.get(18)?,
         tags_json: r.get(19)?,
         collection_id: r.get(20)?,
-        enc: r.get(21)?,
-        remind_at: r.get(22)?,
+        remind_at: r.get(21)?,
     })
 }
 
@@ -356,32 +369,129 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
+/// The item a file belongs to: it is named after it, with one or two extensions.
+fn item_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.split('.').next().unwrap_or_default().to_string()
+}
+
+fn is_plain(db: &Path) -> bool {
+    let mut head = [0u8; 16];
+    fs::File::open(db).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"SQLite format 3\0"
+}
+
+fn db_key(key: &[u8]) -> String {
+    let hex: String = subkey(key, "notchboard database").iter().map(|b| format!("{b:02x}")).collect();
+    format!("\"x'{hex}'\"")
+}
+
+/// Turn a plain database into an encrypted one. The old file is only replaced by a checked copy.
+fn encrypt_database(path: &Path, key: &[u8]) -> Result<()> {
+    let next = path.with_extension("db.new");
+    let _ = fs::remove_file(&next);
+    let count = |c: &Connection| c.query_row("SELECT COUNT(*) FROM items", [], |r| r.get::<_, i64>(0));
+    let old = Connection::open(path)?;
+    // Everything has to be in the one file that is replaced, not in the log beside it.
+    let mode: String = old.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(StoreError::Other("the history is in use".into()));
+    }
+    let before = count(&old)?;
+    let version: i64 = old.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    old.execute(&format!("ATTACH ?1 AS next KEY {}", db_key(key)), params![next.to_string_lossy()])?;
+    old.query_row("SELECT sqlcipher_export('next')", [], |_| Ok(()))?;
+    old.execute_batch(&format!("PRAGMA next.user_version = {version}; DETACH next;"))?;
+    old.close().map_err(|(_, e)| e)?;
+
+    let new = Connection::open(&next)?;
+    new.execute_batch(&format!("PRAGMA key = {};", db_key(key)))?;
+    let check: String = new.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if check != "ok" || count(&new)? != before {
+        return Err(StoreError::Other("the encrypted copy of the history is not complete".into()));
+    }
+    new.close().map_err(|(_, e)| e)?;
+    fs::File::open(&next)?.sync_all()?;
+    fs::rename(&next, path)?;
+    Ok(())
+}
+
 impl Store {
-    pub fn open(dir: &Path) -> Result<Self> {
+    /// Open the history in `dir`. Everything in it is encrypted with `key`; one from an older version is converted first.
+    pub fn open(dir: &Path, key: &[u8]) -> Result<Self> {
+        let cipher = Cipher::from_key(key).ok_or_else(|| StoreError::Other("bad key".into()))?;
         fs::create_dir_all(dir)?;
         for d in DIRS {
             fs::create_dir_all(dir.join(d))?;
         }
-        let conn = Connection::open(dir.join("notchboard.db"))?;
-        let store = Store { conn, dir: dir.to_path_buf(), cipher: None };
+        let path = dir.join(DB);
+        if is_plain(&path) {
+            encrypt_database(&path, key)?;
+        }
+        let conn = Connection::open(&path)?;
+        conn.execute_batch(&format!("PRAGMA key = {};", db_key(key)))?;
+        let store = Store { conn, dir: dir.to_path_buf(), cipher };
         store.migrate()?;
+        store.encrypt_files()?;
         Ok(store)
+    }
+
+    /// There is a history here that needs its key.
+    pub fn is_encrypted(dir: &Path) -> bool {
+        let path = dir.join(DB);
+        fs::metadata(&path).is_ok_and(|m| m.len() > 0) && !is_plain(&path)
+    }
+
+    /// Move a history that cannot be opened out of the way. Nothing is deleted.
+    pub fn set_aside(dir: &Path, now: i64) -> Result<()> {
+        let to = dir.join(format!("unreadable-{now}"));
+        fs::create_dir_all(&to)?;
+        for name in DIRS.into_iter().chain([DB, "notchboard.db-wal", "notchboard.db-shm"]) {
+            if dir.join(name).exists() {
+                fs::rename(dir.join(name), to.join(name))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Encrypt what an older version saved in plain text. The old files go once the new ones are in use.
+    fn encrypt_files(&self) -> Result<()> {
+        let rows: Vec<RawRow> = self
+            .conn
+            .prepare(&format!("SELECT {COLUMNS} FROM items WHERE enc = 0"))?
+            .query_map([], raw_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut old = Vec::new();
+        let tx = self.conn.unchecked_transaction()?;
+        for r in &rows {
+            let mut moved = |path: &Option<String>| -> Result<Option<String>> {
+                let Some(p) = path else { return Ok(None) };
+                let Ok(plain) = fs::read(self.dir.join(p)) else { return Ok(Some(p.clone())) };
+                let next = format!("{p}.enc");
+                self.write_blob(&next, &plain)?;
+                fs::File::open(self.dir.join(&next))?.sync_all()?;
+                old.push(self.dir.join(p));
+                Ok(Some(next))
+            };
+            let paths = [moved(&r.text_path)?, moved(&r.rtf_path)?, moved(&r.html_path)?, moved(&r.image_path)?, moved(&r.thumb_path)?];
+            let [text, rtf, html, image, thumb] = paths;
+            tx.execute(
+                "UPDATE items SET text = ?2, text_path = ?3, rtf_path = ?4, html_path = ?5, image_path = ?6, thumb_path = ?7, enc = 1 WHERE id = ?1",
+                params![r.id, r.text.as_deref().map(|t| self.seal_text(t)), text, rtf, html, image, thumb],
+            )?;
+        }
+        tx.commit()?;
+        for p in old {
+            let _ = fs::remove_file(p);
+        }
+        Ok(())
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    pub fn set_cipher(&mut self, cipher: Option<Cipher>) {
-        self.cipher = cipher;
-    }
-
-    pub fn is_encrypting(&self) -> bool {
-        self.cipher.is_some()
-    }
-
     fn migrate(&self) -> Result<()> {
-        self.conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")?;
+        self.conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON;")?;
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < 1 {
             self.conn.execute_batch(
@@ -428,6 +538,16 @@ impl Store {
                 COMMIT;",
             )?;
         }
+        if version < 4 {
+            self.conn.execute_batch(&format!(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS tallies (what TEXT PRIMARY KEY, n INTEGER NOT NULL, last_at INTEGER NOT NULL);
+                INSERT OR IGNORE INTO tallies VALUES ('since', 0, {});
+                PRAGMA user_version = 4;
+                COMMIT;",
+                crate::now_ms()
+            ))?;
+        }
         // A cleared history waits here for Undo, in memory only.
         self.conn.execute_batch("CREATE TEMP TABLE cleared AS SELECT * FROM items WHERE 0")?;
         Ok(())
@@ -439,37 +559,21 @@ impl Store {
         format!("{sub}/{id}.{ext}")
     }
 
-    fn write_blob(&self, rel: &str, data: &[u8]) -> Result<bool> {
-        let (bytes, enc) = match &self.cipher {
-            Some(c) => (c.encrypt(data), true),
-            None => (data.to_vec(), false),
-        };
-        fs::write(self.dir.join(rel), bytes)?;
-        Ok(enc)
+    fn write_blob(&self, rel: &str, data: &[u8]) -> Result<()> {
+        fs::write(self.dir.join(rel), self.cipher.encrypt(data))?;
+        Ok(())
     }
 
-    fn read_blob(&self, rel: &str, enc: bool) -> Option<Vec<u8>> {
-        let bytes = fs::read(self.dir.join(rel)).ok()?;
-        if enc {
-            self.cipher.as_ref()?.decrypt(&bytes)
-        } else {
-            Some(bytes)
-        }
+    fn read_blob(&self, rel: &str) -> Option<Vec<u8>> {
+        self.cipher.decrypt(&fs::read(self.dir.join(rel)).ok()?)
     }
 
     fn seal_text(&self, t: &str) -> String {
-        match &self.cipher {
-            Some(c) => b64().encode(c.encrypt(t.as_bytes())),
-            None => t.to_string(),
-        }
+        b64().encode(self.cipher.encrypt(t.as_bytes()))
     }
 
-    fn open_text(&self, stored: &str, enc: bool) -> Option<String> {
-        if !enc {
-            return Some(stored.to_string());
-        }
-        let bytes = b64().decode(stored).ok()?;
-        String::from_utf8(self.cipher.as_ref()?.decrypt(&bytes)?).ok()
+    fn open_text(&self, stored: &str) -> Option<String> {
+        String::from_utf8(self.cipher.decrypt(&b64().decode(stored).ok()?)?).ok()
     }
 
     // ---------- items ----------
@@ -497,7 +601,6 @@ impl Store {
         }
 
         let id = uuid::Uuid::new_v4().to_string();
-        let enc = self.cipher.is_some();
         let mut meta = n.meta.clone();
 
         let (text_col, text_path) = match n.text.as_deref() {
@@ -530,7 +633,7 @@ impl Store {
             "INSERT INTO items (id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json,
              meta_json, source_bundle, source_name, created_at, last_used_at, use_count, pinned, pin_order, sensitive,
              expires_at, done, tags_json, collection_id, enc, hash, remind_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,0,?14,?15,?16,?17,0,?18,?19,?20,?21,?22)",
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,0,?14,?15,?16,?17,0,?18,?19,1,?20,?21)",
             params![
                 id,
                 kind_str(kind),
@@ -551,7 +654,6 @@ impl Store {
                 n.expires_at,
                 serde_json::to_string(&n.tags)?,
                 n.collection_id,
-                enc,
                 n.hash,
                 n.remind_at
             ],
@@ -565,7 +667,7 @@ impl Store {
 
     fn to_item(&self, r: &RawRow, icons: &mut HashMap<String, Option<String>>) -> Item {
         let kind = parse_kind(&r.kind);
-        let text = r.text.as_deref().and_then(|t| self.open_text(t, r.enc)).unwrap_or_default();
+        let text = r.text.as_deref().and_then(|t| self.open_text(t)).unwrap_or_default();
         let files: Vec<String> = r.files_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
         let meta: Meta = r.meta_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
         let files: Vec<FileInfo> = files
@@ -587,7 +689,7 @@ impl Store {
         let thumb = r
             .thumb_path
             .as_deref()
-            .and_then(|p| self.read_blob(p, r.enc))
+            .and_then(|p| self.read_blob(p))
             .map(|png| data_url(&png));
         let source_icon = r.source_bundle.as_ref().and_then(|b| {
             icons
@@ -710,7 +812,7 @@ impl Store {
                     let full_text = if it.sensitive { String::new() } else { it.snippet.to_lowercase() };
                     let hay = [
                         full_text,
-                        r.text.as_deref().and_then(|t| self.open_text(t, r.enc)).unwrap_or_default().to_lowercase(),
+                        r.text.as_deref().filter(|_| !it.sensitive).and_then(|t| self.open_text(t)).unwrap_or_default().to_lowercase(),
                         it.meta.domain.clone().unwrap_or_default().to_lowercase(),
                         it.meta.title.clone().unwrap_or_default().to_lowercase(),
                         it.source_name.clone().unwrap_or_default().to_lowercase(),
@@ -757,14 +859,13 @@ impl Store {
         let Some(r) = self.raw(id)? else { return Ok(None) };
         let item = self.to_item(&r, &mut HashMap::new());
         let text = match r.text_path.as_deref() {
-            Some(p) => self.read_blob(p, r.enc).and_then(|b| String::from_utf8(b).ok()),
-            None => r.text.as_deref().and_then(|t| self.open_text(t, r.enc)),
+            Some(p) => self.read_blob(p).and_then(|b| String::from_utf8(b).ok()),
+            None => r.text.as_deref().and_then(|t| self.open_text(t)),
         };
-        let rtf = r.rtf_path.as_deref().and_then(|p| self.read_blob(p, r.enc));
-        let html = r.html_path.as_deref().and_then(|p| self.read_blob(p, r.enc)).and_then(|b| String::from_utf8(b).ok());
-        let image_png = r.image_path.as_deref().and_then(|p| self.read_blob(p, r.enc));
-        let image_path = r.image_path.as_deref().filter(|_| !r.enc).map(|p| self.dir.join(p));
-        Ok(Some(Full { item, text, rtf, html, image_png, image_path }))
+        let rtf = r.rtf_path.as_deref().and_then(|p| self.read_blob(p));
+        let html = r.html_path.as_deref().and_then(|p| self.read_blob(p)).and_then(|b| String::from_utf8(b).ok());
+        let image_png = r.image_path.as_deref().and_then(|p| self.read_blob(p));
+        Ok(Some(Full { item, text, rtf, html, image_png }))
     }
 
     pub fn latest_id(&self, now: i64) -> Result<Option<String>> {
@@ -823,7 +924,7 @@ impl Store {
         DIRS.iter()
             .filter_map(|d| fs::read_dir(self.dir.join(d)).ok())
             .flat_map(|entries| entries.flatten().map(|e| e.path()))
-            .filter(|p| p.file_stem().is_some_and(|s| s == id))
+            .filter(|p| item_of(p) == id)
             .collect()
     }
 
@@ -911,8 +1012,8 @@ impl Store {
     pub fn update_reply(&self, id: &str, name: Option<&str>, text: &str) -> Result<bool> {
         let meta = Meta { title: name.map(str::to_string), ..Default::default() };
         let n = self.conn.execute(
-            "UPDATE items SET text = ?2, text_path = NULL, meta_json = ?3, enc = ?4, hash = ?5 WHERE id = ?1 AND kind = 'reply'",
-            params![id, self.seal_text(text), serde_json::to_string(&meta)?, self.cipher.is_some(), hash_content(Kind::Reply, Some(text), &[], None)],
+            "UPDATE items SET text = ?2, text_path = NULL, meta_json = ?3, hash = ?4 WHERE id = ?1 AND kind = 'reply'",
+            params![id, self.seal_text(text), serde_json::to_string(&meta)?, hash_content(Kind::Reply, Some(text), &[], None)],
         )?;
         Ok(n > 0)
     }
@@ -932,8 +1033,8 @@ impl Store {
             (self.seal_text(text), None)
         };
         let n = self.conn.execute(
-            "UPDATE items SET kind = ?2, text = ?3, text_path = ?4, meta_json = ?5, tags_json = ?6, hash = ?7, enc = ?8,
-             last_used_at = ?9, done = CASE WHEN ?2 = 'task' THEN done ELSE 0 END,
+            "UPDATE items SET kind = ?2, text = ?3, text_path = ?4, meta_json = ?5, tags_json = ?6, hash = ?7,
+             last_used_at = ?8, done = CASE WHEN ?2 = 'task' THEN done ELSE 0 END,
              remind_at = CASE WHEN ?2 = 'task' THEN remind_at END
              WHERE id = ?1 AND kind IN ('note','task')",
             params![
@@ -944,7 +1045,6 @@ impl Store {
                 serde_json::to_string(&meta)?,
                 serde_json::to_string(tags)?,
                 hash_content(kind, Some(text), &[], None),
-                self.cipher.is_some(),
                 now,
             ],
         )?;
@@ -992,6 +1092,9 @@ impl Store {
             )?;
         }
         self.sweep_orphans()?;
+        if removed > 0 {
+            self.wipe_log()?;
+        }
         Ok(removed)
     }
 
@@ -1004,8 +1107,7 @@ impl Store {
         for d in DIRS {
             if let Ok(entries) = fs::read_dir(self.dir.join(d)) {
                 for e in entries.flatten() {
-                    let stem = e.path().file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    if !ids.contains(&stem) {
+                    if !ids.contains(&item_of(&e.path())) {
                         let _ = fs::remove_file(e.path());
                     }
                 }
@@ -1066,38 +1168,45 @@ impl Store {
 
     pub fn forget_cleared(&self) -> Result<()> {
         self.conn.execute("DELETE FROM cleared", [])?;
-        self.sweep_orphans()
+        self.sweep_orphans()?;
+        self.wipe_log()
     }
 
-    /// Re-write every item with `next` (None = plain). The current cipher must be able to read existing data.
-    pub fn reencrypt(&mut self, next: Option<Cipher>) -> Result<usize> {
-        self.forget_cleared()?;
-        let rows: Vec<RawRow> = self
-            .conn
-            .prepare(&format!("SELECT {COLUMNS} FROM items"))?
-            .query_map([], raw_row)?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut plain: Vec<(String, Option<String>, Vec<(String, Vec<u8>)>)> = Vec::new();
-        for r in &rows {
-            let text = r.text.as_deref().and_then(|t| self.open_text(t, r.enc));
-            let mut blobs = Vec::new();
-            for p in [&r.text_path, &r.rtf_path, &r.html_path, &r.image_path, &r.thumb_path].into_iter().flatten() {
-                if let Some(b) = self.read_blob(p, r.enc) {
-                    blobs.push((p.clone(), b));
-                }
-            }
-            plain.push((r.id.clone(), text, blobs));
-        }
-        self.cipher = next;
-        let enc = self.cipher.is_some();
-        for (id, text, blobs) in &plain {
-            let sealed = text.as_deref().map(|t| self.seal_text(t));
-            self.conn.execute("UPDATE items SET text = ?2, enc = ?3 WHERE id = ?1", params![id, sealed, enc])?;
-            for (p, b) in blobs {
-                self.write_blob(p, b)?;
-            }
-        }
-        Ok(plain.len())
+    /// Deleted items also have to leave the log beside the database.
+    fn wipe_log(&self) -> Result<()> {
+        Ok(self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?)
+    }
+
+    // ---------- privacy page ----------
+
+    pub fn tally(&self, what: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO tallies VALUES (?1, 1, ?2) ON CONFLICT (what) DO UPDATE SET n = n + 1, last_at = excluded.last_at",
+            params![what, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn tallies(&self) -> Result<Vec<Tally>> {
+        let mut stmt = self.conn.prepare("SELECT what, n, last_at FROM tallies")?;
+        let rows = stmt.query_map([], |r| Ok(Tally { what: r.get(0)?, n: r.get(1)?, last_at: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Items marked private that are stored now.
+    pub fn count_private(&self, now: i64) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM items WHERE sensitive = 1 AND (expires_at IS NULL OR expires_at > ?1)",
+            params![now],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Size of the history on disk.
+    pub fn bytes(&self) -> u64 {
+        let size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let files = DIRS.iter().filter_map(|d| fs::read_dir(self.dir.join(d)).ok()).flat_map(|e| e.flatten());
+        files.map(|e| size(e.path())).sum::<u64>() + size(self.dir.join(DB))
     }
 
     // ---------- collections ----------
@@ -1176,8 +1285,8 @@ impl Store {
             .iter()
             .map(|r| {
                 let full = match r.text_path.as_deref() {
-                    Some(p) => self.read_blob(p, r.enc).and_then(|b| String::from_utf8(b).ok()),
-                    None => r.text.as_deref().and_then(|t| self.open_text(t, r.enc)),
+                    Some(p) => self.read_blob(p).and_then(|b| String::from_utf8(b).ok()),
+                    None => r.text.as_deref().and_then(|t| self.open_text(t)),
                 };
                 BackupItem {
                     kind: parse_kind(&r.kind),
@@ -1205,7 +1314,7 @@ impl Store {
             }
         }
         let mut added = 0;
-        for it in b.items {
+        for it in b.items.into_iter().filter(|i| !matches!(i.kind, Kind::Image | Kind::File)) {
             let collection_id = match &it.collection {
                 Some(name) => self.collection_by_name(name)?,
                 None => None,
@@ -1244,6 +1353,8 @@ impl Store {
 mod tests {
     use super::*;
 
+    const KEY: [u8; 32] = [7; 32];
+
     struct Tmp(PathBuf);
     impl Drop for Tmp {
         fn drop(&mut self) {
@@ -1253,7 +1364,7 @@ mod tests {
 
     fn store() -> (Store, Tmp) {
         let dir = std::env::temp_dir().join(format!("nb-store-{}", uuid::Uuid::new_v4()));
-        (Store::open(&dir).unwrap(), Tmp(dir))
+        (Store::open(&dir, &KEY).unwrap(), Tmp(dir))
     }
 
     fn text_item(t: &str) -> NewItem {
@@ -1350,7 +1461,7 @@ mod tests {
         let id = s.insert(text_item("kept"), true, 1).unwrap().id;
         s.conn.execute_batch("ALTER TABLE items DROP COLUMN remind_at; PRAGMA user_version = 1;").unwrap();
         drop(s);
-        let s = Store::open(&t.0).unwrap();
+        let s = Store::open(&t.0, &KEY).unwrap();
         assert_eq!(s.get(&id).unwrap().unwrap().snippet, "kept");
         s.insert(task("new", Some(5)), true, 2).unwrap();
         assert_eq!(s.count_reminders(None).unwrap(), 1);
@@ -1442,7 +1553,7 @@ mod tests {
         let id = s.insert(item, true, 1).unwrap().id;
         let full = s.get_full(&id).unwrap().unwrap();
         assert_eq!(full.image_png.as_deref(), Some(&png[..]));
-        assert!(full.image_path.unwrap().exists());
+        assert!(full.image_png.is_some());
         assert_eq!(full.item.preview, "10×20");
         assert!(full.item.thumb.unwrap().starts_with("data:image/png;base64,"));
 
@@ -1503,8 +1614,7 @@ mod tests {
 
     #[test]
     fn deleted_items_can_be_put_back() {
-        let (mut s, _t) = store();
-        s.set_cipher(Cipher::from_key(&[7u8; 32]));
+        let (s, _t) = store();
         let id = s
             .insert(
                 NewItem {
@@ -1573,59 +1683,168 @@ mod tests {
 
     #[test]
     fn notes_can_be_edited() {
-        let (mut s, _d) = store();
-        for cipher in [None, Some(Cipher::from_key(&Cipher::generate_key()).unwrap())] {
-            s.set_cipher(cipher);
-            let note = NewItem { kind: Some(Kind::Task), text: Some("call bank".into()), ..Default::default() };
-            let id = s.insert(note, false, 1).unwrap().id;
-            s.toggle_done(&id).unwrap();
-            assert!(s.update_note(&id, Kind::Task, "call the bank", &["home".into()], 5).unwrap());
-            let full = s.get_full(&id).unwrap().unwrap();
-            assert_eq!(full.text.as_deref(), Some("call the bank"));
-            assert_eq!(full.item.tags, vec!["home".to_string()]);
-            assert!(full.item.done);
-            let long = "x".repeat(LARGE_TEXT + 1);
-            assert!(s.update_note(&id, Kind::Note, &long, &[], 6).unwrap());
-            let full = s.get_full(&id).unwrap().unwrap();
-            assert_eq!(full.text.as_deref(), Some(long.as_str()));
-            assert_eq!(full.item.kind, Kind::Note);
-            assert!(!full.item.done);
-        }
+        let (s, _d) = store();
+        let note = NewItem { kind: Some(Kind::Task), text: Some("call bank".into()), ..Default::default() };
+        let id = s.insert(note, false, 1).unwrap().id;
+        s.toggle_done(&id).unwrap();
+        assert!(s.update_note(&id, Kind::Task, "call the bank", &["home".into()], 5).unwrap());
+        let full = s.get_full(&id).unwrap().unwrap();
+        assert_eq!(full.text.as_deref(), Some("call the bank"));
+        assert_eq!(full.item.tags, vec!["home".to_string()]);
+        assert!(full.item.done);
+        let long = "x".repeat(LARGE_TEXT + 1);
+        assert!(s.update_note(&id, Kind::Note, &long, &[], 6).unwrap());
+        let full = s.get_full(&id).unwrap().unwrap();
+        assert_eq!(full.text.as_deref(), Some(long.as_str()));
+        assert_eq!(full.item.kind, Kind::Note);
+        assert!(!full.item.done);
         let clip = s.insert(text_item("a copy"), true, 1).unwrap().id;
         assert!(!s.update_note(&clip, Kind::Note, "changed", &[], 2).unwrap());
         assert!(!s.update_note("missing", Kind::Note, "x", &[], 2).unwrap());
     }
 
-    #[test]
-    fn encryption_round_trip_and_reencrypt() {
-        let (mut s, _t) = store();
-        let plain_id = s.insert(text_item("before encryption"), true, 1).unwrap().id;
-        s.reencrypt(Some(Cipher::from_key(&Cipher::generate_key()).unwrap())).unwrap();
-        let raw: String = s.conn.query_row("SELECT text FROM items WHERE id = ?1", params![plain_id], |r| r.get(0)).unwrap();
-        assert!(!raw.contains("before"));
-        assert_eq!(s.get(&plain_id).unwrap().unwrap().preview, "before encryption");
+    /// Every byte of the history on disk, except what was set aside.
+    fn on_disk(dir: &Path) -> Vec<u8> {
+        let mut all = Vec::new();
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                all.extend(on_disk(&e.path()));
+            } else {
+                all.extend(fs::read(e.path()).unwrap());
+            }
+        }
+        all
+    }
 
-        let png = vec![7u8; 32];
-        let img = NewItem {
-            kind: Some(Kind::Image),
-            image_png: Some(png.clone()),
-            thumb_png: Some(vec![1, 2]),
-            hash: hash_content(Kind::Image, None, &[], Some(&png)),
+    fn contains(all: &[u8], word: &str) -> bool {
+        all.windows(word.len()).any(|w| w == word.as_bytes())
+    }
+
+    fn secret_link() -> NewItem {
+        NewItem {
+            kind: Some(Kind::Link),
+            text: Some("https://bank.example/FINDME".into()),
+            meta: Meta { title: Some("FINDME title".into()), ..Default::default() },
+            tags: vec!["FINDME".into()],
+            source_name: Some("FINDME app".into()),
+            html: Some("<b>FINDME</b>".into()),
+            image_png: Some(b"FINDME png".to_vec()),
+            hash: "h".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn nothing_readable_is_on_disk() {
+        let (s, t) = store();
+        let id = s.insert(secret_link(), true, 1).unwrap().id;
+        assert!(!contains(&on_disk(&t.0), "FINDME"));
+        drop(s);
+        assert!(matches!(Store::open(&t.0, &[8; 32]), Err(StoreError::WrongKey)));
+        let s = Store::open(&t.0, &KEY).unwrap();
+        let full = s.get_full(&id).unwrap().unwrap();
+        assert_eq!((full.item.preview.as_str(), full.image_png.as_deref()), ("FINDME title", Some(&b"FINDME png"[..])));
+    }
+
+    /// A history as versions before 4 saved it: a plain database and plain files.
+    fn old_history(dir: &Path) -> Vec<String> {
+        let ids: Vec<String> = {
+            let s = Store::open(dir, &KEY).unwrap();
+            let c = s.save_collection(&Collection { id: "".into(), name: "Client".into(), emoji: None, sort: 0 }).unwrap();
+            let ids = vec![
+                s.insert(NewItem { collection_id: Some(c.id), ..secret_link() }, true, 1).unwrap().id,
+                s.insert(text_item(&format!("FINDME{}", "x".repeat(LARGE_TEXT))), true, 2).unwrap().id,
+                s.insert(text_item("FINDME small"), true, 3).unwrap().id,
+            ];
+            for id in &ids {
+                let full = s.get_full(id).unwrap().unwrap();
+                let large = full.text.as_deref().unwrap().len() > LARGE_TEXT;
+                for p in s.files_of(id) {
+                    let plain = s.cipher.decrypt(&fs::read(&p).unwrap()).unwrap();
+                    fs::write(p, plain).unwrap();
+                }
+                let text = full.text.unwrap();
+                let text = if large { truncate_chars(&text, COLUMN_TEXT_MAX) } else { text };
+                s.conn.execute("UPDATE items SET text = ?2, enc = 0 WHERE id = ?1", params![id, text]).unwrap();
+            }
+            let plain = dir.join("plain.db");
+            s.conn.execute("ATTACH ?1 AS p KEY ''", params![plain.to_string_lossy()]).unwrap();
+            s.conn.query_row("SELECT sqlcipher_export('p')", [], |_| Ok(())).unwrap();
+            s.conn.execute_batch("DROP TABLE p.tallies; PRAGMA p.user_version = 3; DETACH p;").unwrap();
+            ids
         };
-        let img_id = s.insert(img, true, 2).unwrap().id;
-        let full = s.get_full(&img_id).unwrap().unwrap();
-        assert_eq!(full.image_png.unwrap(), png);
-        assert!(full.image_path.is_none());
-        assert_ne!(fs::read(s.dir().join(format!("images/{img_id}.png"))).unwrap(), png);
+        for f in ["notchboard.db", "notchboard.db-wal", "notchboard.db-shm"] {
+            let _ = fs::remove_file(dir.join(f));
+        }
+        fs::rename(dir.join("plain.db"), dir.join(DB)).unwrap();
+        ids
+    }
 
-        let q = ListQuery { filter: "all".into(), query: Some("encryption".into()), limit: 10, ..Default::default() };
-        assert_eq!(s.list(&q, 10).unwrap().len(), 1);
+    #[test]
+    fn an_old_plain_history_is_encrypted_without_losing_anything() {
+        let (s, t) = store();
+        drop(s);
+        let ids = old_history(&t.0);
+        assert!(is_plain(&t.0.join(DB)) && !Store::is_encrypted(&t.0));
+        assert!(contains(&on_disk(&t.0), "FINDME"));
+        // Still in the log when the app was stopped.
+        let c = Connection::open(t.0.join(DB)).unwrap();
+        c.execute_batch("PRAGMA journal_mode = WAL; UPDATE items SET pinned = 1, pin_order = 1 WHERE last_used_at = 1;").unwrap();
+        let files = [DB, "notchboard.db-wal"].map(|f| (f, fs::read(t.0.join(f)).unwrap()));
+        drop(c);
+        for (f, bytes) in files {
+            fs::write(t.0.join(f), bytes).unwrap();
+        }
+        fs::write(t.0.join("notchboard.db.new"), b"left over from a crash").unwrap();
 
-        s.reencrypt(None).unwrap();
-        let raw: String = s.conn.query_row("SELECT text FROM items WHERE id = ?1", params![plain_id], |r| r.get(0)).unwrap();
-        assert_eq!(raw, "before encryption");
-        assert_eq!(fs::read(s.dir().join(format!("images/{img_id}.png"))).unwrap(), png);
+        for _ in 0..2 {
+            let s = Store::open(&t.0, &KEY).unwrap();
+            assert_eq!(s.count().unwrap(), 3);
+            let link = s.get_full(&ids[0]).unwrap().unwrap();
+            assert_eq!(link.text.as_deref(), Some("https://bank.example/FINDME"));
+            assert_eq!((link.html.as_deref(), link.image_png.as_deref()), (Some("<b>FINDME</b>"), Some(&b"FINDME png"[..])));
+            assert!(link.item.pinned && link.item.collection_id.is_some());
+            assert_eq!(s.get_full(&ids[1]).unwrap().unwrap().text.unwrap().len(), LARGE_TEXT + 6);
+            assert_eq!(s.get(&ids[2]).unwrap().unwrap().preview, "FINDME small");
+            s.cleanup(10, 0, 0).unwrap();
+            drop(s);
+            assert!(!contains(&on_disk(&t.0), "FINDME"));
+        }
+        let s = Store::open(&t.0, &KEY).unwrap();
+        s.delete(&ids[1]).unwrap();
+        assert_eq!(fs::read_dir(t.0.join("text")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_history_without_its_key_is_kept_aside() {
+        let (s, t) = store();
+        let id = s.insert(secret_link(), true, 1).unwrap().id;
+        drop(s);
+        assert!(Store::is_encrypted(&t.0));
+        Store::set_aside(&t.0, 5).unwrap();
+        let s = Store::open(&t.0, &[8; 32]).unwrap();
+        assert_eq!(s.count().unwrap(), 0);
+        let old = Store::open(&t.0.join("unreadable-5"), &KEY).unwrap();
+        assert_eq!(old.get_full(&id).unwrap().unwrap().image_png.as_deref(), Some(&b"FINDME png"[..]));
+    }
+
+    #[test]
+    fn private_items_cannot_be_searched() {
+        let (s, _t) = store();
+        s.insert(NewItem { sensitive: true, ..text_item("482913 is your code") }, true, 1).unwrap();
+        let find = |q: &str| s.list(&ListQuery { filter: "all".into(), query: Some(q.into()), ..Default::default() }, 10).unwrap().len();
+        assert_eq!((find("482913"), find("safari")), (0, 1));
+        assert_eq!(s.count_private(10).unwrap(), 1);
+    }
+
+    #[test]
+    fn tallies_add_up() {
+        let (s, _t) = store();
+        s.tally("private", 5).unwrap();
+        s.tally("private", 9).unwrap();
+        let all = s.tallies().unwrap();
+        assert!(all.contains(&Tally { what: "private".into(), n: 2, last_at: 9 }));
+        assert!(all.iter().any(|t| t.what == "since" && t.last_at > 0));
     }
 
     #[test]
@@ -1672,7 +1891,7 @@ mod tests {
 
     #[test]
     fn a_cleared_history_can_be_put_back() {
-        let (mut s, t) = store();
+        let (s, t) = store();
         let big = "x".repeat(LARGE_TEXT + 1);
         let c = s.save_collection(&Collection { id: "".into(), name: "Client".into(), emoji: None, sort: 0 }).unwrap();
         let a = s.insert(text_item(&big), true, 1).unwrap().id;
@@ -1695,10 +1914,6 @@ mod tests {
         assert_eq!(files(), 1);
         s.forget_cleared().unwrap();
         assert_eq!((files(), s.undo_clear(100).unwrap()), (0, 0));
-        s.insert(text_item("c"), true, 5).unwrap();
-        s.clear(false).unwrap();
-        s.reencrypt(None).unwrap();
-        assert!(!s.can_undo_clear());
     }
 
     #[test]

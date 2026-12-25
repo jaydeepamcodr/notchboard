@@ -286,7 +286,10 @@ pub struct Privacy {
     pub ignore_apps: Vec<String>,
     pub patterns: Patterns,
     pub hide_from_capture: bool,
-    pub encrypt_history: bool,
+    /// What needs Touch ID or the Mac password: "off", "private" (private cards) or "all".
+    pub lock: String,
+    /// Minutes after the shelf closes until it locks again; 0 = at once.
+    pub lock_after_min: u32,
 }
 
 impl Default for Privacy {
@@ -301,7 +304,8 @@ impl Default for Privacy {
             ignore_apps: PASSWORD_MANAGERS.iter().map(|s| s.to_string()).collect(),
             patterns: Patterns::default(),
             hide_from_capture: true,
-            encrypt_history: false,
+            lock: "off".into(),
+            lock_after_min: 0,
         }
     }
 }
@@ -323,6 +327,8 @@ pub struct Shortcuts {
     pub pause: String,
     pub paste_last: String,
     pub paste_next: String,
+    /// Clears the clipboard, closes everything and locks.
+    pub hide: String,
 }
 
 impl Default for Shortcuts {
@@ -333,6 +339,7 @@ impl Default for Shortcuts {
             pause: "Alt+Shift+P".into(),
             paste_last: String::new(),
             paste_next: "Alt+Shift+V".into(),
+            hide: "Alt+Shift+X".into(),
         }
     }
 }
@@ -345,8 +352,11 @@ pub struct AppStateFlags {
     pub last_seen_at: u64,
     /// How many times a tip was shown; each one shows a few times.
     pub tips_shown: u32,
+    /// Everything was hidden with the shortcut and waits for Touch ID.
+    pub hidden: bool,
 }
 
+const LOCK_AFTER: &[u32] = &[0, 1, 5, 15, 60];
 const DURATIONS_CLEAR: &[u32] = &[10, 30, 60, 120];
 
 impl Settings {
@@ -380,6 +390,12 @@ impl Settings {
         if !matches!(self.capture.export.as_str(), "none" | "notes" | "reminders" | "markdown") {
             self.capture.export = "none".into();
         }
+        if !matches!(self.privacy.lock.as_str(), "off" | "private" | "all") {
+            self.privacy.lock = "off".into();
+        }
+        if !LOCK_AFTER.contains(&self.privacy.lock_after_min) {
+            self.privacy.lock_after_min = 0;
+        }
         self.privacy.masked_expiry_sec = self.privacy.masked_expiry_sec.clamp(10, 3600);
 
         if !pro {
@@ -405,7 +421,6 @@ impl Settings {
             h.trim_whitespace = false;
 
             self.capture.export = "none".into();
-            self.privacy.encrypt_history = false;
         }
     }
 
