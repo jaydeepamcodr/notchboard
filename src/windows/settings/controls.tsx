@@ -5,7 +5,7 @@ import { accelFromEvent, shortcutLabel } from "../../lib/format";
 export function Section({ title, children, note }: { title?: string; children: ReactNode; note?: ReactNode }) {
   return (
     <section className="mb-5">
-      {title && <h3 className="mb-1.5 px-1 text-[11px] font-semibold tracking-wide text-black/45 uppercase dark:text-white/45">{title}</h3>}
+      {title && <h3 className="mb-1.5 px-1 text-[13px] font-semibold text-black/75 dark:text-white/75">{title}</h3>}
       <div className="divide-y divide-black/[0.06] rounded-xl bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.08)] dark:divide-white/[0.06] dark:bg-white/[0.05]">
         {children}
       </div>
@@ -44,7 +44,7 @@ export function ProTag({ locked }: { locked?: boolean }) {
       type="button"
       onClick={() => locked && openSettingsTab("pro")}
       className={`rounded px-1 text-[9px] leading-[14px] font-bold tracking-wide ${
-        locked ? "bg-gradient-to-r from-violet-500 to-blue-500 text-white hover:brightness-110" : "bg-black/[0.07] text-black/50 dark:bg-white/10 dark:text-white/50"
+        locked ? "bg-[#0A84FF] text-white hover:brightness-110" : "bg-black/[0.07] text-black/50 dark:bg-white/10 dark:text-white/50"
       }`}
       title={locked ? "Unlock with Pro" : "Pro feature"}
     >
@@ -101,7 +101,7 @@ export function Select<T extends string | number>({
         const o = options.find((x) => String(x.value) === e.target.value);
         if (o) onChange(o.value);
       }}
-      className="rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] disabled:opacity-50 dark:border-white/10 dark:bg-white/10"
+      className="select-chevron appearance-none rounded-md border border-black/10 bg-white py-1 pr-7 pl-2.5 text-[12px] disabled:opacity-50 dark:border-white/10 dark:bg-[#3a3a3c]"
     >
       {options.map((o) => (
         <option key={String(o.value)} value={String(o.value)} disabled={o.disabled}>

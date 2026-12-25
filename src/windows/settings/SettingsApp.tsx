@@ -4,6 +4,7 @@ import * as bus from "../../lib/bus";
 import { onSettingsTab, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
 import type { Permissions } from "../../lib/types";
+import { Clipboard, Command, Gear, IconTile, Info, Lock, NotchPanel, Pencil, Star } from "../../components/icons";
 import AboutTab from "./AboutTab";
 import CaptureTab from "./CaptureTab";
 import ClipboardTab from "./ClipboardTab";
@@ -14,14 +15,14 @@ import ProTab from "./ProTab";
 import ShortcutsTab from "./ShortcutsTab";
 
 const TABS = [
-  { id: "general", label: "General", icon: "⚙︎" },
-  { id: "notch", label: "Notch", icon: "▭" },
-  { id: "clipboard", label: "Clipboard", icon: "📋" },
-  { id: "capture", label: "Capture", icon: "✎" },
-  { id: "privacy", label: "Privacy", icon: "🔒" },
-  { id: "shortcuts", label: "Shortcuts", icon: "⌘" },
-  { id: "pro", label: "Pro", icon: "★" },
-  { id: "about", label: "About", icon: "ⓘ" },
+  { id: "general", label: "General", icon: Gear, color: "#8E8E93" },
+  { id: "notch", label: "Notch", icon: NotchPanel, color: "#1C1C1E" },
+  { id: "clipboard", label: "Clipboard", icon: Clipboard, color: "#0A84FF" },
+  { id: "capture", label: "Capture", icon: Pencil, color: "#F09A00" },
+  { id: "privacy", label: "Privacy", icon: Lock, color: "#30A14E" },
+  { id: "shortcuts", label: "Shortcuts", icon: Command, color: "#5E5CE6" },
+  { id: "pro", label: "Pro", icon: Star, color: "#E0457B" },
+  { id: "about", label: "About", icon: Info, color: "#8E8E93" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -70,11 +71,11 @@ export default function SettingsApp() {
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] ${
+            className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] ${
               tab === t.id ? "bg-[#0A84FF] text-white" : "hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
             }`}
           >
-            <span className="w-4 text-center text-[12px]">{t.icon}</span>
+            <IconTile icon={t.icon} color={t.color} />
             {t.label}
             {t.id === "pro" && pro && <span className="ml-auto text-[10px] opacity-70">Active</span>}
           </button>
@@ -89,7 +90,7 @@ export default function SettingsApp() {
         )}
       </nav>
       <main className="min-w-0 flex-1 overflow-y-auto px-7 pt-5 pb-8">
-        <h1 className="mb-4 text-[20px] font-semibold">{current.label}</h1>
+        <h1 className="mb-4 text-[22px] font-bold tracking-tight">{current.label}</h1>
         {tab === "general" && <GeneralTab {...props} />}
         {tab === "notch" && <NotchTab {...props} />}
         {tab === "clipboard" && <ClipboardTab {...props} perms={perms} />}

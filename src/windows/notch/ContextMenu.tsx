@@ -79,9 +79,9 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {entry("Copy", "copy", { hint: "↩" })}
-      {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩" })}
-      {entry("Paste", "paste", { hint: "⌘↩" })}
+      {entry("Copy", "copy", { hint: "↩\u{FE0E}" })}
+      {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩\u{FE0E}" })}
+      {entry("Paste", "paste", { hint: "⌘↩\u{FE0E}" })}
       {text && entry("Paste as Plain Text", "pastePlain")}
       {sep("s1")}
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}

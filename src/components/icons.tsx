@@ -63,3 +63,90 @@ export const Note = (p: P) => (
     <path d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5V10l-4 5H4.5A1.5 1.5 0 0 1 3 13.5v-11ZM5.5 4a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-5Zm0 2.5a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-5Z" />
   </svg>
 );
+
+const line = (p: P) => ({
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.5,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+  ...p,
+});
+
+export const TextLines = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h6.5" />
+  </svg>
+);
+export const Picture = (p: P) => (
+  <svg {...line(p)}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+    <path d="m2.5 11.5 3.3-3.3 2.4 2.4 2-2 3.3 3.3" />
+    <circle cx="10.75" cy="5.9" r=".6" fill="currentColor" />
+  </svg>
+);
+export const Code = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M5.25 4.25 1.75 8l3.5 3.75M10.75 4.25 14.25 8l-3.5 3.75" />
+  </svg>
+);
+export const Drop = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M8 1.75S3.5 6.4 3.5 9.75a4.5 4.5 0 0 0 9 0C12.5 6.4 8 1.75 8 1.75Z" />
+  </svg>
+);
+export const TaskCheck = (p: P) => (
+  <svg {...line(p)}>
+    <circle cx="8" cy="8" r="6.25" />
+    <path d="m5.4 8.2 1.8 1.8 3.4-3.7" />
+  </svg>
+);
+export const Pencil = (p: P) => (
+  <svg {...line(p)}>
+    <path d="m2.5 13.5.75-3.25 7.5-7.5a1.6 1.6 0 0 1 2.25 0l.25.25a1.6 1.6 0 0 1 0 2.25l-7.5 7.5-3.25.75Z" />
+  </svg>
+);
+export const Clipboard = (p: P) => (
+  <svg {...line(p)}>
+    <rect x="3" y="2.75" width="10" height="11.5" rx="2" />
+    <path d="M6 1.75h4v2.5H6zM5.75 8h4.5M5.75 10.75h3" />
+  </svg>
+);
+export const NotchPanel = (p: P) => (
+  <svg {...line(p)}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+    <path d="M5 2.75v1.5a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1.5" fill="currentColor" />
+  </svg>
+);
+export const Command = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M5.75 5.75h4.5v4.5h-4.5zM5.75 5.75H4.1A1.85 1.85 0 1 1 5.75 4.1v1.65ZM10.25 5.75V4.1a1.85 1.85 0 1 1 1.65 1.65h-1.65ZM10.25 10.25h1.65a1.85 1.85 0 1 1-1.65 1.65v-1.65ZM5.75 10.25v1.65a1.85 1.85 0 1 1-1.65-1.65h1.65Z" />
+  </svg>
+);
+export const Star = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m8 1.5 1.95 4.05 4.45.6-3.25 3.1.8 4.4L8 11.5l-3.95 2.15.8-4.4L1.6 6.15l4.45-.6L8 1.5Z" />
+  </svg>
+);
+export const Info = (p: P) => (
+  <svg {...line(p)}>
+    <circle cx="8" cy="8" r="6.25" />
+    <path d="M8 7.4v3.6M8 5v.1" />
+  </svg>
+);
+export const Pointer = (p: P) => (
+  <svg {...line(p)}>
+    <path d="m3 2.5 10 4.4-4.3 1.6L7 13 3 2.5Z" />
+  </svg>
+);
+
+/** White glyph on a coloured rounded tile, like macOS System Settings. */
+export function IconTile({ icon: Icon, color, className = "size-5 rounded-[5px]" }: { icon: (p: P) => React.ReactNode; color: string; className?: string }) {
+  return (
+    <span className={`flex shrink-0 items-center justify-center text-white ${className}`} style={{ background: color }}>
+      <Icon className="size-[62%]" />
+    </span>
+  );
+}

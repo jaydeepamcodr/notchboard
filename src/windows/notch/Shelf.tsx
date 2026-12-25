@@ -4,7 +4,7 @@ import * as api from "../../lib/api";
 import { onCollectionsChanged, onItemsChanged, subscribeAll } from "../../lib/events";
 import { useTick } from "../../lib/hooks";
 import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, Settings } from "../../lib/types";
-import { Gear, Pause, Play, Search } from "../../components/icons";
+import { Gear, Pause, Pencil, Play, Search } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { type MenuAction } from "./ContextMenu";
 import Preview from "./Preview";
@@ -22,6 +22,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 const GAP = 8;
 const DIVIDER = 10;
 const RING = 3;
+const FADE = 24;
 
 interface Props {
   settings: Settings;
@@ -159,7 +160,9 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
     getScrollElement: () => scrollRef.current,
     estimateSize: (c) => cardW + GAP + (c === dividerCol ? DIVIDER : 0),
     paddingStart: RING,
-    paddingEnd: RING,
+    paddingEnd: FADE,
+    scrollPaddingStart: RING,
+    scrollPaddingEnd: FADE,
     overscan: 4,
   });
 
@@ -363,33 +366,37 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
     <div
       ref={root}
       tabIndex={-1}
-      className="relative flex h-full flex-col gap-2 px-3 pt-2 pb-1.5 outline-none"
+      className="relative flex h-full flex-col gap-2 px-3.5 pt-2 pb-2 outline-none"
       style={{ ["--accent" as string]: accent }}
       onKeyDown={onKeyDown}
     >
       {showCapture && (
-        <textarea
-          ref={captureRef}
-          rows={1}
-          value={capture}
-          onChange={(e) => setCapture(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void submitCapture();
-            }
-          }}
-          placeholder={s.capture.prefixes ? "Type a note…  (t task, #tag, ! pin)" : "Type a note…"}
-          className="h-[30px] max-h-[60px] min-h-[30px] w-full shrink-0 resize-none rounded-lg bg-white/[0.08] px-3 py-[7px] text-[12px] leading-4 text-white outline-none placeholder:text-white/35 focus:bg-white/[0.12] focus:ring-1 focus:ring-[var(--accent)]"
-          style={{ fieldSizing: "content" } as React.CSSProperties}
-        />
+        <div className="relative flex shrink-0">
+          <Pencil className="absolute top-[9px] left-3 size-3 text-white/50" />
+          <textarea
+            ref={captureRef}
+            rows={1}
+            value={capture}
+            onChange={(e) => setCapture(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void submitCapture();
+              }
+            }}
+            placeholder={s.capture.prefixes ? "Type a note…  (t task, #tag, ! pin)" : "Type a note…"}
+            className="h-[30px] max-h-[60px] min-h-[30px] w-full shrink-0 resize-none rounded-[10px] bg-white/[0.09] pr-16 pl-8 py-[7px] text-[12px] leading-4 text-white outline-none placeholder:text-white/50 focus:bg-white/[0.12] focus:ring-1 focus:ring-[var(--accent)]"
+            style={{ fieldSizing: "content" } as React.CSSProperties}
+          />
+          {capture.trim() && <Hint keys={"↩\u{FE0E}"} label="Save" className="absolute top-[7px] right-3" />}
+        </div>
       )}
 
       {s.history.enabled && (
         <div className="flex shrink-0 items-center gap-1 text-[11px]">
           {searchOpen ? (
-            <div className="flex flex-1 items-center gap-1.5 rounded-md bg-white/[0.08] px-2 py-[3px]">
-              <Search className="size-3 text-white/40" />
+            <div className="flex flex-1 items-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 py-[3px]">
+              <Search className="size-3 text-white/50" />
               <input
                 ref={searchRef}
                 value={query}
@@ -405,7 +412,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
                   }
                 }}
                 placeholder="Search history"
-                className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/35"
+                className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/50"
               />
             </div>
           ) : (
@@ -441,7 +448,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
 
       <div ref={area} className="relative min-h-0 flex-1">
         {empty ?? (
-          <div ref={scrollRef} role="listbox" className="no-scrollbar h-full overflow-x-auto overflow-y-hidden" onWheel={(e) => {
+          <div ref={scrollRef} role="listbox" className="no-scrollbar h-full overflow-x-auto overflow-y-hidden" style={{ maskImage: `linear-gradient(to right, #000 calc(100% - ${FADE}px), transparent)` }} onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) scrollRef.current!.scrollLeft += e.deltaY;
           }}>
             <div className="relative h-full" style={{ width: virt.getTotalSize() }}>
@@ -481,7 +488,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         )}
       </div>
 
-      <div className="flex h-[18px] shrink-0 items-center gap-2 text-[10px] text-white/40">
+      <div className="flex h-[18px] shrink-0 items-center gap-2 text-[10px] text-white/55">
         {notice ? (
           <span className="flex min-w-0 items-center gap-2 text-white/80">
             <span className="truncate">{notice.text}</span>
@@ -513,7 +520,14 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
             )}
           </>
         )}
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {!notice && !toast && !empty && (
+            <span className="mr-2 flex gap-2.5">
+              <Hint keys={"↩\u{FE0E}"} label="Copy" />
+              <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
+              <Hint keys="Space" label="Preview" />
+            </span>
+          )}
           <button
             title={s.state.paused ? "Resume recording" : "Pause recording"}
             className={`rounded p-1 hover:bg-white/10 ${s.state.paused ? "text-amber-300" : ""}`}
@@ -548,8 +562,8 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   return (
     <button
       onClick={onClick}
-      className={`shrink-0 rounded-md px-2 py-[3px] whitespace-nowrap transition-colors ${
-        active ? "bg-white/90 text-black" : "text-white/60 hover:bg-white/10 hover:text-white"
+      className={`shrink-0 rounded-full px-2.5 py-[3px] whitespace-nowrap transition-colors ${
+        active ? "bg-white/[0.18] font-medium text-white" : "text-white/60 hover:bg-white/10 hover:text-white"
       }`}
     >
       {children}
@@ -557,9 +571,18 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   );
 }
 
+function Hint({ keys, label, className = "" }: { keys: string; label: string; className?: string }) {
+  return (
+    <span className={`flex items-center gap-1 text-[10px] leading-4 text-white/55 ${className}`}>
+      <kbd className="rounded bg-white/[0.12] px-1 font-sans text-white/75">{keys}</kbd>
+      {label}
+    </span>
+  );
+}
+
 function EmptyState({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-white/45">
+    <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-white/60">
       <span>{text}</span>
       {children}
     </div>

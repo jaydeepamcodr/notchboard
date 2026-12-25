@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../../lib/api";
 import type { LicenseStatus } from "../../lib/types";
+import { CheckCircle } from "../../components/icons";
 import { Button, Row, Section } from "./controls";
 
 const FEATURES = [
@@ -33,14 +34,17 @@ export default function ProTab({ license }: { license: LicenseStatus | null }) {
   const pro = license?.valid ?? false;
   return (
     <>
-      <div className="mb-5 rounded-xl bg-gradient-to-br from-violet-500 to-blue-500 p-4 text-white shadow">
-        <div className="text-[15px] font-semibold">{pro ? "Notchboard Pro is active" : "Notchboard Pro"}</div>
+      <div className="mb-5 rounded-2xl bg-[linear-gradient(#000,#1c1c20)] p-5 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.15)]">
+        <div className="text-[18px] font-bold tracking-tight">{pro ? "Notchboard Pro is active" : "Notchboard Pro"}</div>
         <div className="mt-0.5 text-[12px] text-white/80">
           {pro ? (license?.devOverride ? "Developer override (debug build)." : `Licensed to ${license?.email ?? "you"}.`) : "One payment, yours forever. Free updates for version 1."}
         </div>
-        <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px]">
+        <ul className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 text-[12px]">
           {FEATURES.map((f) => (
-            <li key={f}>✓ {f}</li>
+            <li key={f} className="flex gap-2">
+              <CheckCircle className="mt-0.5 size-3.5 shrink-0 text-green-400" />
+              {f}
+            </li>
           ))}
         </ul>
       </div>

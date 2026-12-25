@@ -24,11 +24,18 @@ export default function ConfirmView({ payload, top, height, settings }: Props) {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
     >
-      <KindIcon payload={payload} />
+      <motion.span
+        className="flex shrink-0"
+        initial={{ scale: 0.4 }}
+        animate={{ scale: 1 }}
+        transition={{ type: "spring", stiffness: 600, damping: 18, delay: 0.05 }}
+      >
+        <KindIcon payload={payload} />
+      </motion.span>
       <span className="shrink-0 font-semibold whitespace-nowrap">{label}</span>
-      {settings.confirm.showPreview && preview && <span className="min-w-0 truncate text-white/55">· {preview}</span>}
+      {settings.confirm.showPreview && preview && <span className="min-w-0 truncate leading-normal text-white/60">{preview}</span>}
       {settings.confirm.showSourceIcon && payload.sourceName && (
-        <span className="ml-auto shrink-0 pl-2 text-[11px] text-white/40">{payload.sourceName}</span>
+        <span className="ml-auto shrink-0 pl-2 text-[11px] text-white/50">{payload.sourceName}</span>
       )}
     </motion.div>
   );
@@ -50,19 +57,19 @@ function KindIcon({ payload }: { payload: ConfirmPayload }) {
   switch (payload.kind) {
     case "color":
       return payload.hex ? (
-        <span className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-white/30" style={{ background: payload.hex }} />
+        <span className="size-[18px] shrink-0 rounded-[5px] ring-1 ring-white/30" style={{ background: payload.hex }} />
       ) : (
-        <CheckCircle className="size-4 shrink-0 text-green-400" />
+        <CheckCircle className="size-[18px] shrink-0 text-green-400" />
       );
     case "sensitive":
-      return <Lock className="size-4 shrink-0 text-amber-400" />;
+      return <Lock className="size-[18px] shrink-0 text-amber-400" />;
     case "warning":
-      return <Warning className="size-4 shrink-0 text-amber-400" />;
+      return <Warning className="size-[18px] shrink-0 text-amber-400" />;
     case "note":
-      return <Note className="size-4 shrink-0 text-amber-300" />;
+      return <Note className="size-[18px] shrink-0 text-amber-300" />;
     case "cleared":
-      return <CheckCircle className="size-4 shrink-0 text-white/50" />;
+      return <CheckCircle className="size-[18px] shrink-0 text-white/50" />;
     default:
-      return <CheckCircle className="size-4 shrink-0 text-green-400" />;
+      return <CheckCircle className="size-[18px] shrink-0 text-green-400" />;
   }
 }

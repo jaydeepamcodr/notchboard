@@ -4,9 +4,10 @@ import { errorText, getItemFull, prepareDrag, shelfSetInteractive } from "../../
 import { ago, bytes } from "../../lib/format";
 import { isTauri } from "../../lib/tauri";
 import type { Item } from "../../lib/types";
-import { FileIcon, Globe, Lock, Pin } from "../../components/icons";
+import { FileIcon, Lock, Pin } from "../../components/icons";
+import { KINDS } from "./kinds";
 
-export const CARD_W = 132;
+export const CARD_W = 140;
 export const GRID_W = 124;
 
 interface Props {
@@ -83,15 +84,20 @@ function Card({ item, selected, number, compact, width, height, accent, onSelect
     onActivate(e);
   }
 
-  const tint =
-    item.kind === "note" ? "bg-amber-300/15" : item.kind === "task" ? "bg-emerald-400/15" : "bg-white/[0.07]";
+  const kind = item.sensitive ? { label: "Sensitive", color: "#FFB340", icon: Lock } : KINDS[item.kind];
+  const picture = item.kind === "image" && !item.sensitive && !!item.thumb;
 
   return (
     <div
       role="option"
       aria-selected={selected}
-      className={`group relative flex shrink-0 flex-col overflow-hidden rounded-[10px] ${tint} p-2 text-[11px] leading-[14px] text-white/90 transition-colors hover:bg-white/[0.12]`}
-      style={{ width, height, boxShadow: selected ? `0 0 0 2px ${accent}` : undefined }}
+      className="group relative flex shrink-0 flex-col overflow-hidden rounded-xl p-2.5 text-[11px] leading-[15px] text-white/90 transition-[filter] hover:brightness-125"
+      style={{
+        width,
+        height,
+        background: `linear-gradient(color-mix(in srgb, ${kind.color} 15%, #17171a), #151517 75%)`,
+        boxShadow: selected ? `0 0 0 2px ${accent}` : "inset 0 0 0 0.5px rgba(255,255,255,0.12)",
+      }}
       onMouseDown={onMouseDown}
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
@@ -103,18 +109,34 @@ function Card({ item, selected, number, compact, width, height, accent, onSelect
       }}
       title={missing ? "The file was moved or deleted" : undefined}
     >
-      <Body item={item} revealed={revealed} compact={compact} onToggleTask={onToggleTask} />
-      <div className="mt-auto flex items-center gap-1 pt-1 text-[10px] text-white/40">
-        {item.sourceIcon && <img src={item.sourceIcon} alt="" className="size-3 shrink-0" draggable={false} />}
-        {item.pinned && <Pin className="size-2.5 shrink-0 text-white/60" />}
-        {item.tags.slice(0, 1).map((t) => (
-          <span key={t} className="truncate rounded bg-white/10 px-1">#{t}</span>
-        ))}
-        {missing && <span className="rounded bg-red-500/30 px-1 text-red-200">Missing</span>}
-        <span className="ml-auto shrink-0">{ago(item.lastUsedAt)}</span>
+      {picture && (
+        <>
+          <img src={item.thumb} alt="" className="absolute inset-0 size-full object-cover" draggable={false} />
+          <span className="absolute inset-0 bg-[linear-gradient(rgba(0,0,0,0.6),transparent_40%,transparent_60%,rgba(0,0,0,0.65))]" />
+        </>
+      )}
+      <div className={`relative flex shrink-0 items-center gap-1 text-[10px] leading-3 ${compact ? "mb-1" : "mb-1.5"}`}>
+        <kind.icon className="size-3 shrink-0" style={{ color: kind.color }} />
+        <span className="truncate font-medium text-white/75">{kind.label}</span>
+        {compact && missing && <span className="text-red-300">Missing</span>}
+        {compact && item.pinned && <Pin className="size-2.5 shrink-0 text-white/70" />}
+        <span className={`ml-auto shrink-0 tabular-nums ${picture ? "text-white/80" : "text-white/50"}`}>{ago(item.lastUsedAt)}</span>
       </div>
+      <Body item={item} revealed={revealed} compact={compact} onToggleTask={onToggleTask} />
+      {!compact && (
+        <div className={`relative mt-auto flex items-center gap-1 pt-1.5 text-[10px] leading-3 ${picture ? "text-white/80" : "text-white/50"}`}>
+          {item.sourceIcon && <img src={item.sourceIcon} alt="" className="size-3.5 shrink-0" draggable={false} />}
+          {missing ? <span className="text-red-300">Missing</span> : item.sourceName && <span className="truncate">{item.sourceName}</span>}
+          {item.tags.slice(0, 1).map((t) => (
+            <span key={t} className="truncate">
+              #{t}
+            </span>
+          ))}
+          {item.pinned && <Pin className="ml-auto size-3 shrink-0 text-white/75" />}
+        </div>
+      )}
       {number !== undefined && (
-        <span className="absolute top-1 right-1 flex size-4 items-center justify-center rounded bg-white/90 text-[10px] font-bold text-black">
+        <span className="absolute top-1.5 right-1.5 flex size-[18px] items-center justify-center rounded-md bg-white text-[10px] font-bold text-black shadow">
           {number}
         </span>
       )}
@@ -123,18 +145,19 @@ function Card({ item, selected, number, compact, width, height, accent, onSelect
 }
 
 function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed: string | null; compact: boolean; onToggleTask: () => void }) {
-  const lines = compact ? 2 : 6;
+  const lines = compact ? 2 : 7;
   const clamp = { display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical" as const, overflow: "hidden" };
 
   if (item.sensitive) {
     const left = item.expiresAt ? Math.max(0, Math.ceil((item.expiresAt - Date.now()) / 1000)) : null;
     return (
       <div className="flex min-h-0 flex-col gap-1">
-        <span className="flex items-center gap-1 text-amber-300">
-          <Lock className="size-3" /> Sensitive
-        </span>
-        <span className="truncate font-mono tracking-wider">{revealed ?? "••••••"}</span>
-        <span className="text-[10px] text-white/40">{revealed ? "Hides in 5s" : left !== null ? `Expires in ${left}s · click to reveal` : "Click to reveal"}</span>
+        <span className="truncate font-mono text-[13px] tracking-wider">{revealed ?? "••••••"}</span>
+        {!compact && (
+          <span className="text-[10px] leading-[13px] text-white/55">
+            {revealed ? "Hides in 5s" : left !== null ? `Click to reveal. Expires in ${left}s` : "Click to reveal"}
+          </span>
+        )}
       </div>
     );
   }
@@ -142,14 +165,10 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
   switch (item.kind) {
     case "image":
       return (
-        <div className="-m-2 mb-0 flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/30">
-          {item.thumb ? (
-            <img src={item.thumb} alt="" className="max-h-full max-w-full object-contain" draggable={false} />
-          ) : (
-            <span className="text-white/40">Image</span>
-          )}
+        <div className="relative flex min-h-0 flex-1 items-end text-[10px] text-white/85">
+          {!item.thumb && <span className="text-white/50">No preview</span>}
           {item.meta.width && !compact && (
-            <span className="absolute top-1.5 left-1.5 rounded bg-black/60 px-1 text-[9px] text-white/80">
+            <span className="tabular-nums">
               {item.meta.width}×{item.meta.height}
             </span>
           )}
@@ -158,10 +177,7 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
     case "link":
       return (
         <div className="flex min-h-0 flex-col gap-0.5">
-          <span className="flex items-center gap-1 font-semibold text-white">
-            <Globe className="size-3 shrink-0 text-sky-300" />
-            <span className="truncate">{item.meta.domain ?? "Link"}</span>
-          </span>
+          <span className={`truncate font-semibold text-white ${compact ? "" : "text-[13px] leading-[18px]"}`}>{item.meta.domain ?? "Link"}</span>
           <span style={{ ...clamp, WebkitLineClamp: compact ? 1 : 4 }} className="break-all text-white/60">
             {item.meta.title || item.snippet.replace(/^https?:\/\/[^/]+/, "") || item.preview}
           </span>
@@ -169,37 +185,44 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
       );
     case "file": {
       const first = item.files[0];
+      const name = first?.name ?? item.preview;
+      const ext = /\.([a-z0-9]{1,4})$/i.exec(name)?.[1];
       return (
-        <div className="flex min-h-0 flex-col gap-0.5">
-          <span className="flex items-center gap-1">
-            <FileIcon className="size-3.5 shrink-0 text-white/70" />
-            <span className="truncate font-semibold">{first?.name ?? item.preview}</span>
+        <div className="flex min-h-0 flex-col gap-1.5">
+          {!compact && (
+            <span className="relative -ml-1.5 w-9 shrink-0" style={{ color: KINDS.file.color }}>
+              <FileIcon className="size-9" />
+              {ext && <span className="absolute inset-x-0 bottom-[7px] text-center text-[8px] leading-none font-bold text-black/75 uppercase">{ext}</span>}
+            </span>
+          )}
+          <span style={{ ...clamp, WebkitLineClamp: compact ? 1 : 2 }} className="font-semibold wrap-anywhere">
+            {name}
           </span>
-          <span className="text-white/50">
-            {item.files.length > 1 ? `+${item.files.length - 1} more` : bytes(item.meta.size)}
-          </span>
+          {(item.files.length > 1 || item.meta.size !== undefined) && (
+            <span className="text-white/55">{item.files.length > 1 ? `+${item.files.length - 1} more` : bytes(item.meta.size)}</span>
+          )}
         </div>
       );
     }
     case "color": {
       const hex = item.meta.hex ?? item.preview;
       return (
-        <div className="flex min-h-0 flex-1 items-center gap-2">
-          <span className="size-8 shrink-0 rounded-md ring-1 ring-white/20" style={{ background: hex }} />
-          <span className="font-mono font-semibold">{hex}</span>
+        <div className={`flex min-h-0 flex-1 gap-1.5 ${compact ? "items-center" : "flex-col"}`}>
+          <span className={`rounded-lg ring-1 ring-white/15 ring-inset ${compact ? "size-7 shrink-0" : "min-h-0 flex-1"}`} style={{ background: hex }} />
+          <span className="truncate font-mono text-[12px] font-semibold">{hex}</span>
         </div>
       );
     }
     case "code":
       return (
-        <pre style={{ ...clamp, WebkitLineClamp: compact ? 2 : 7 }} className="m-0 font-mono text-[10px] leading-[13px] whitespace-pre text-emerald-200/90">
+        <pre style={{ ...clamp, WebkitLineClamp: compact ? 2 : 7 }} className="m-0 font-mono text-[10px] leading-[14px] whitespace-pre text-emerald-100/90">
           {item.snippet}
         </pre>
       );
     case "task":
       return (
         <label className="flex min-h-0 items-start gap-1.5" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
-          <input type="checkbox" checked={item.done} onChange={onToggleTask} className="mt-0.5 accent-emerald-400" />
+          <input type="checkbox" checked={item.done} onChange={onToggleTask} className="mt-px size-3.5 shrink-0 appearance-none rounded-full border-[1.5px] border-white/45 checked:border-emerald-400 checked:bg-emerald-400" />
           <span style={clamp} className={item.done ? "text-white/40 line-through" : ""}>
             {item.snippet}
           </span>

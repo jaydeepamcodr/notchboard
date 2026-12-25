@@ -11,7 +11,8 @@ const SHELF_W = 600;
 const SHELF_H = 280;
 const IDLE_RADIUS = 10;
 const OPEN_RADIUS = 18;
-const SHELF_RADIUS = 22;
+const SHELF_RADIUS = 26;
+const EAR = 10;
 
 interface Props {
   geometry: Geometry;
@@ -27,7 +28,23 @@ function background(s: Settings, notchH: number): string {
   if (s.notch.theme === "glass") return `linear-gradient(#000 ${top}px, rgba(22,22,26,0.86) ${top + 30}px)`;
   if (s.notch.theme === "color")
     return `linear-gradient(#000 ${top}px, color-mix(in srgb, ${s.notch.accentColor} 28%, #0b0b0d) 100%)`;
-  return "#000";
+  return `linear-gradient(#000 ${top}px, #0a0a0c 100%)`;
+}
+
+/** Concave corner that lets the open panel flow out of the screen edge. */
+function Ear({ side, show }: { side: "left" | "right"; show: boolean }) {
+  return (
+    <span
+      className="absolute top-0 transition-opacity duration-150"
+      style={{
+        [side]: -EAR + 0.5,
+        width: EAR,
+        height: EAR,
+        opacity: show ? 1 : 0,
+        background: `radial-gradient(circle at ${side === "left" ? "0" : "100%"} 100%, transparent ${EAR - 0.5}px, #000 ${EAR}px)`,
+      }}
+    />
+  );
 }
 
 export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf, badge }: Props) {
@@ -62,35 +79,40 @@ export default function NotchShape({ geometry: g, settings: s, pro, shown, shelf
   return (
     <>
       <motion.div
-        className="absolute top-0 overflow-hidden text-white shadow-[0_10px_40px_rgba(0,0,0,0.35)]"
+        className="absolute top-0 text-white"
         initial={false}
-        animate={{
-          width,
-          height,
-          left,
-          opacity: visible ? 1 : 0,
-          borderBottomLeftRadius: radius,
-          borderBottomRightRadius: radius,
-        }}
-        style={{ background: background(s, g.notchH), boxShadow: idle ? "none" : undefined }}
+        animate={{ width, height, left, opacity: visible ? 1 : 0 }}
         transition={transition}
       >
-        <AnimatePresence mode="wait">
-          {confirming && shown && (
-            <ConfirmView key={shown.id} payload={shown} top={g.notchH} height={CONFIRM_ROW_H} settings={s} />
+        <Ear side="left" show={!idle && g.hasNotch} />
+        <Ear side="right" show={!idle && g.hasNotch} />
+        <motion.div
+          className="absolute inset-0 overflow-hidden"
+          initial={false}
+          animate={{ borderBottomLeftRadius: radius, borderBottomRightRadius: radius }}
+          style={{
+            background: idle ? "#000" : background(s, g.notchH),
+            boxShadow: idle ? "none" : "0 1px 7px rgba(0,0,0,0.4), inset 0 -0.5px 0 rgba(255,255,255,0.16)",
+          }}
+          transition={transition}
+        >
+          <AnimatePresence mode="wait">
+            {confirming && shown && (
+              <ConfirmView key={shown.id} payload={shown} top={g.notchH} height={CONFIRM_ROW_H} settings={s} />
+            )}
+          </AnimatePresence>
+          {shelf && (
+            <motion.div
+              className="absolute inset-x-0 bottom-0"
+              style={{ top: topPad }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.14, delay: 0.05 }}
+            >
+              <Shelf settings={s} pro={pro} via={shelf.via} openCount={shelf.count} toast={shown} />
+            </motion.div>
           )}
-        </AnimatePresence>
-        {shelf && (
-          <motion.div
-            className="absolute inset-x-0 bottom-0"
-            style={{ top: topPad }}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.14, delay: 0.05 }}
-          >
-            <Shelf settings={s} pro={pro} via={shelf.via} openCount={shelf.count} toast={shown} />
-          </motion.div>
-        )}
+        </motion.div>
       </motion.div>
 
       {idle && g.hasNotch && s.state.paused && (
