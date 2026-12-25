@@ -39,7 +39,7 @@ export default function ProTab({ license }: { license: LicenseStatus | null }) {
       <div className="mb-5 on-dark rounded-xl bg-denim p-6 text-white outline-[1.5px] -outline-offset-[9px] outline-brand/80 outline-dashed">
         <div className="text-[18px] font-bold tracking-tight">{pro ? "Notchboard Pro is active" : "Notchboard Pro"}</div>
         <div className="mt-0.5 text-[12px] text-white/80">
-          {pro ? (license?.devOverride ? "Developer override (debug build)." : `Licensed to ${license?.email ?? "you"}.`) : "One payment, yours forever. Free updates for version 1."}
+          {pro ? (license?.devOverride ? "Everything is unlocked in this version." : `Licensed to ${license?.email ?? "you"}.`) : "One payment, yours forever. Free updates for version 1."}
         </div>
         <ul className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 text-[12px]">
           {FEATURES.map((f) => (

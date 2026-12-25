@@ -1,0 +1,9 @@
+{
+  "productName": "Notchboard Demo",
+  "identifier": "com.notchboard.demo",
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

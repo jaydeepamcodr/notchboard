@@ -103,8 +103,8 @@ pub fn apply(app: &AppHandle) {
     }
     crate::tray::refresh(app);
 
-    // Registering the dev binary as a login item is unhelpful, so only release builds do this.
-    if !cfg!(debug_assertions) {
+    // Registering the dev binary as a login item is unhelpful, so only release builds do this, and not the demo.
+    if !cfg!(debug_assertions) && !crate::state::DEMO {
         use tauri_plugin_autostart::ManagerExt;
         let auto = app.autolaunch();
         let enabled = auto.is_enabled().unwrap_or(false);

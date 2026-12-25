@@ -86,7 +86,10 @@ impl AppState {
     }
 }
 
+/// Built with NOTCHBOARD_DEMO=1: Pro is unlocked and nothing is shared with the real app. Not for handing out.
+pub const DEMO: bool = option_env!("NOTCHBOARD_DEMO").is_some();
+
 /// Debug builds can unlock Pro with NOTCHBOARD_DEV_PRO=1 for testing.
 pub fn dev_pro_override() -> bool {
-    cfg!(debug_assertions) && std::env::var("NOTCHBOARD_DEV_PRO").is_ok_and(|v| v == "1")
+    DEMO || cfg!(debug_assertions) && std::env::var("NOTCHBOARD_DEV_PRO").is_ok_and(|v| v == "1")
 }

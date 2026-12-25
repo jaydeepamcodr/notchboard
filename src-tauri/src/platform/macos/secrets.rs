@@ -1,6 +1,6 @@
 use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
 
-const SERVICE: &str = "com.notchboard.app";
+const SERVICE: &str = if crate::state::DEMO { "com.notchboard.demo" } else { "com.notchboard.app" };
 
 const NOT_FOUND: i32 = -25300;
 
