@@ -24,6 +24,7 @@ const SHELF_KEYS: [string, string][] = [
   ["Space", "Preview"],
   ["⌘O", "Open the link, image or file"],
   ["⌘P", "Pin or unpin"],
+  ["⌘Z", "Undo a delete"],
   ["⌘← ⌘→", "Move a pinned card"],
   ["⌫", "Delete"],
   ["⌘F", "Search (Pro)"],

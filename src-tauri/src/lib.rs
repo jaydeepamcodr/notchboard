@@ -72,6 +72,7 @@ pub fn run() {
                 reminder: Mutex::new(None),
                 queue: Mutex::new(queue::Queue::default()),
                 guarded_copy: AtomicIsize::new(-1),
+                trash: Mutex::new(Vec::new()),
             });
             let handle = app.handle().clone();
 
@@ -122,6 +123,7 @@ pub fn run() {
             commands::paste_item,
             commands::paste_index,
             commands::delete_item,
+            commands::restore_item,
             commands::pin_item,
             commands::reorder_pins,
             commands::set_collection,

@@ -261,4 +261,4 @@ export interface RunningApp {
   name: string;
 }
 
-export type OpenVia = "hover" | "hotkey" | "capture" | "tray" | "click" | "drop";
+export type OpenVia = "hover" | "hotkey" | "capture" | "tray" | "click" | "drop" | "permission";

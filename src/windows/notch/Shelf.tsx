@@ -12,6 +12,7 @@ import { Gear, InOrder, Pause, Pencil, Play, Search, TaskCheck } from "../../com
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
+import PastePermission from "./PastePermission";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
@@ -43,6 +44,10 @@ interface Props {
   toast: ConfirmPayload | null;
 }
 
+const UNDO_MS = 6000;
+/** The full explanation is shown once per run; after that a short notice is enough. */
+let askedToPaste = false;
+
 interface Notice {
   text: string;
   action?: { label: string; run: () => void };
@@ -67,6 +72,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   const [picks, setPicks] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueState | null>(null);
+  const [askPaste, setAskPaste] = useState<{ item: Item | null } | null>(null);
+  const deleted = useRef<{ ids: string[]; at: number }>({ ids: [], at: 0 });
   const [dropping, setDropping] = useState(false);
   const [writing, setWriting] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -155,6 +162,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setSelected(0);
     setMenu(null);
     setPreview(null);
+    if (via === "permission") setAskPaste({ item: null });
     if (via === "capture" && s.capture.enabled) {
       setFilter("notes");
       setCollectionId(null);
@@ -168,8 +176,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [openCount, via, s.capture.enabled]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, capture, writing, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, askPaste, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -218,7 +226,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     (e: unknown) => {
       const msg = api.errorText(e);
       if (msg === "no_accessibility") {
-        say("Copied. Allow Accessibility to paste directly.", { label: "Allow", run: () => void api.requestAccessibility() });
+        say("Copied. Press ⌘V to paste it.", { label: "Paste for me", run: () => setAskPaste({ item: null }) });
       } else if (msg === "pin_limit") {
         say("Free plan keeps 3 pins.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });
       } else if (msg === "reply_limit") {
@@ -232,6 +240,28 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       }
     },
     [say],
+  );
+
+  const undoDelete = useCallback(async () => {
+    const ids = deleted.current.ids.reverse();
+    deleted.current = { ids: [], at: 0 };
+    setNotice(null);
+    try {
+      for (const id of ids) await api.restoreItem(id);
+    } catch (e) {
+      handleError(e);
+    }
+  }, [handleError]);
+
+  const remove = useCallback(
+    async (item: Item) => {
+      await api.deleteItem(item.id);
+      const recent = Date.now() - deleted.current.at < UNDO_MS ? deleted.current.ids : [];
+      deleted.current = { ids: [...recent, item.id], at: Date.now() };
+      const n = deleted.current.ids.length;
+      say(n === 1 ? "Card deleted." : `${n} cards deleted.`, { label: "Undo", run: () => void undoDelete() });
+    },
+    [say, undoDelete],
   );
 
   const togglePick = useCallback(
@@ -277,14 +307,17 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         else if (a === "copyPath") {
           await api.copyFilePath(item.id);
           say("File path copied");
-        } else if (a === "delete") await api.deleteItem(item.id);
+        } else if (a === "delete") await remove(item);
         else if ("fix" in a) await api.fixText(item.id, a.fix);
         else await api.setCollection(item.id, a.collection);
       } catch (e) {
-        handleError(e);
+        if (api.errorText(e) === "no_accessibility" && !askedToPaste) {
+          askedToPaste = true;
+          setAskPaste({ item });
+        } else handleError(e);
       }
     },
-    [handleError, say, togglePick, pro],
+    [handleError, remove, say, togglePick, pro],
   );
 
   async function copyPicks() {
@@ -348,7 +381,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
     if (e.key === "Escape") {
       e.preventDefault();
-      if (menu) setMenu(null);
+      if (askPaste) setAskPaste(null);
+      else if (menu) setMenu(null);
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
       else if (searchOpen && query) setQuery("");
@@ -358,6 +392,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       } else void api.shelfClose(true);
       return;
     }
+    if (askPaste) return;
     if (e.metaKey && e.key.toLowerCase() === "n" && s.capture.enabled) {
       e.preventDefault();
       openNotepad();
@@ -401,6 +436,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       return;
     }
     if (typing || padView) return;
+    if (e.metaKey && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (deleted.current.ids.length && Date.now() - deleted.current.at < 15_000) void undoDelete();
+      return;
+    }
 
     const item = items[selected];
     const step = (d: number) => {
@@ -758,7 +798,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                 </button>
               </span>
             ) : needAx ? (
-              <button className="btn btn-sm text-alert" onClick={() => void api.requestAccessibility()}>
+              <button className="btn btn-sm text-alert" onClick={() => setAskPaste({ item: null })}>
                 Allow Accessibility for ⌘1–9
               </button>
             ) : (
@@ -786,6 +826,21 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             </motion.span>
             Drop it in your pocket
           </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {askPaste && (
+          <PastePermission
+            item={askPaste.item}
+            onPaste={(i) => {
+              setAskPaste(null);
+              void act(i, "paste");
+            }}
+            onClose={() => {
+              setAskPaste(null);
+              root.current?.focus();
+            }}
+          />
         )}
       </AnimatePresence>
       {preview && <Preview item={preview} onOpen={() => void act(preview, "open")} onClose={() => setPreview(null)} />}

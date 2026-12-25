@@ -222,20 +222,52 @@ pub fn paste_index(app: AppHandle, state: State<'_, AppState>, index: usize) -> 
     paste(&app, &id, false, true)
 }
 
+/// A paste shortcut was pressed without the permission: explain it in the shelf.
+pub fn ask_to_paste(app: &AppHandle) {
+    if app.state::<AppState>().settings().notch.enabled {
+        shelf::open(app, shelf::Via::Permission);
+    } else {
+        request_accessibility(app.clone());
+    }
+}
+
 /// Global "paste last item" shortcut.
 pub fn paste_last(app: &AppHandle) {
     let id = app.state::<AppState>().store().latest_id(now_ms()).ok().flatten();
     if let Some(id) = id {
         match paste(app, &id, false, false) {
-            Err(e) if e == "no_accessibility" => ingest::warn(app, "Copied — allow Accessibility to paste", None),
+            Err(e) if e == "no_accessibility" => ask_to_paste(app),
             _ => {}
         }
     }
 }
 
+/// How long a deleted card can be put back. It is only kept in memory.
+const UNDO_FOR: Duration = Duration::from_secs(20);
+
 #[tauri::command]
 pub fn delete_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
-    state.store().delete(&id).map_err(err)?;
+    let Some(deleted) = state.store().take(&id).map_err(err)? else { return Ok(()) };
+    state.trash.lock().unwrap().push((id.clone(), deleted));
+    let handle = app.clone();
+    thread::spawn(move || {
+        thread::sleep(UNDO_FOR);
+        handle.state::<AppState>().trash.lock().unwrap().retain(|(i, _)| *i != id);
+    });
+    let _ = app.emit("items:changed", ());
+    crate::tray::refresh(&app);
+    Ok(())
+}
+
+/// Undo a delete.
+#[tauri::command]
+pub fn restore_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let found = {
+        let mut trash = state.trash.lock().unwrap();
+        trash.iter().position(|(i, _)| *i == id).map(|n| trash.remove(n).1)
+    };
+    let deleted = found.ok_or("It's too late to undo that")?;
+    state.store().put_back(&deleted).map_err(err)?;
     let _ = app.emit("items:changed", ());
     crate::tray::refresh(&app);
     Ok(())
@@ -286,6 +318,7 @@ pub fn toggle_task(app: AppHandle, state: State<'_, AppState>, id: String) -> Re
 #[tauri::command]
 pub fn clear_history(app: AppHandle, state: State<'_, AppState>, keep_pinned: bool) -> Res<usize> {
     let n = state.store().clear(keep_pinned).map_err(err)?;
+    state.trash.lock().unwrap().clear();
     let _ = app.emit("items:changed", ());
     crate::tray::refresh(&app);
     Ok(n)

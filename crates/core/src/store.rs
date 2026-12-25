@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -229,6 +229,13 @@ pub struct Store {
     conn: Connection,
     dir: PathBuf,
     cipher: Option<Cipher>,
+}
+
+/// A deleted item with everything needed to restore it.
+pub struct Deleted {
+    names: Vec<String>,
+    values: Vec<Value>,
+    files: Vec<(PathBuf, Vec<u8>)>,
 }
 
 struct RawRow {
@@ -714,15 +721,40 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Delete an item, but keep it in memory so it can be put back.
+    pub fn take(&self, id: &str) -> Result<Option<Deleted>> {
+        let mut stmt = self.conn.prepare("SELECT * FROM items WHERE id = ?1")?;
+        let names: Vec<String> = stmt.column_names().into_iter().map(|c| c.to_string()).collect();
+        let row = stmt
+            .query_row(params![id], |r| (0..names.len()).map(|i| r.get::<_, Value>(i)).collect::<rusqlite::Result<Vec<_>>>())
+            .optional()?;
+        let Some(values) = row else { return Ok(None) };
+        let files = self.files_of(id).into_iter().filter_map(|p| fs::read(&p).ok().map(|b| (p, b))).collect();
+        self.delete(id)?;
+        Ok(Some(Deleted { names, values, files }))
+    }
+
+    pub fn put_back(&self, d: &Deleted) -> Result<()> {
+        for (path, bytes) in &d.files {
+            fs::write(path, bytes)?;
+        }
+        let marks = vec!["?"; d.names.len()].join(",");
+        let sql = format!("INSERT OR IGNORE INTO items ({}) VALUES ({marks})", d.names.join(","));
+        self.conn.execute(&sql, rusqlite::params_from_iter(&d.values))?;
+        Ok(())
+    }
+
+    fn files_of(&self, id: &str) -> Vec<PathBuf> {
+        DIRS.iter()
+            .filter_map(|d| fs::read_dir(self.dir.join(d)).ok())
+            .flat_map(|entries| entries.flatten().map(|e| e.path()))
+            .filter(|p| p.file_stem().is_some_and(|s| s == id))
+            .collect()
+    }
+
     fn remove_files_of(&self, id: &str) {
-        for d in DIRS {
-            if let Ok(entries) = fs::read_dir(self.dir.join(d)) {
-                for e in entries.flatten() {
-                    if e.path().file_stem().is_some_and(|s| s == id) {
-                        let _ = fs::remove_file(e.path());
-                    }
-                }
-            }
+        for p in self.files_of(id) {
+            let _ = fs::remove_file(p);
         }
     }
 
@@ -1325,6 +1357,37 @@ mod tests {
         assert_eq!(q("safari", "all"), 3);
         assert_eq!(q("safari", "link"), 1);
         assert_eq!(q("nothing", "all"), 0);
+    }
+
+    #[test]
+    fn deleted_items_can_be_put_back() {
+        let (mut s, _t) = store();
+        s.set_cipher(Cipher::from_key(&[7u8; 32]));
+        let id = s
+            .insert(
+                NewItem {
+                    kind: Some(Kind::Image),
+                    image_png: Some(vec![1, 2, 3]),
+                    thumb_png: Some(vec![4]),
+                    pinned: true,
+                    tags: vec!["home".into()],
+                    hash: "h".into(),
+                    ..Default::default()
+                },
+                true,
+                5,
+            )
+            .unwrap()
+            .id;
+        let before = s.get_full(&id).unwrap().unwrap();
+        let taken = s.take(&id).unwrap().unwrap();
+        assert!(s.get(&id).unwrap().is_none());
+        assert_eq!(fs::read_dir(s.dir().join("images")).unwrap().count(), 0);
+        s.put_back(&taken).unwrap();
+        let after = s.get_full(&id).unwrap().unwrap();
+        assert_eq!(after.item, before.item);
+        assert_eq!(after.image_png, before.image_png);
+        assert!(s.take("nope").unwrap().is_none());
     }
 
     #[test]

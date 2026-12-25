@@ -19,6 +19,7 @@ pub enum Via {
     Tray,
     Click,
     Drop,
+    Permission,
 }
 
 impl Via {

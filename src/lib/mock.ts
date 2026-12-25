@@ -69,6 +69,8 @@ let items: Item[] = [
 ];
 let collections: Collection[] = [{ id: "c1", name: "Client", emoji: "💼", sort: 0 }];
 let settings: Settings = structuredClone(DEFAULT_SETTINGS);
+let deleted: Item[] = [];
+let mayPaste = false;
 let queue: QueueState = { collecting: false, left: 0, total: 0 };
 let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
 
@@ -149,14 +151,20 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
         it.lastUsedAt = Date.now();
         changed();
       }
-      if (cmd === "paste_item") throw "no_accessibility";
+      if (cmd === "paste_item" && !mayPaste) throw "no_accessibility";
       if (settings.confirm.confirmOwnCopies && it) confirm({ kind: it.kind as ConfirmKind, label: "Copied", preview: it.preview });
       if (settings.history.closeShelfOnCopy) bus.emit("shelf:close");
       return r(null);
     }
     case "paste_index":
       throw license.valid ? "no_accessibility" : "pro_required";
+    case "restore_item":
+      items = [...items, ...deleted.filter((i) => i.id === a.id)].sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.lastUsedAt - x.lastUsedAt);
+      deleted = deleted.filter((i) => i.id !== a.id);
+      changed();
+      return r(null);
     case "delete_item":
+      deleted = [...deleted, ...items.filter((i) => i.id === a.id)];
       items = items.filter((i) => i.id !== a.id);
       changed();
       return r(null);
@@ -272,8 +280,11 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       license = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
       bus.emit("license:changed", license);
       return r(license);
+    case "request_accessibility":
+      window.setTimeout(() => (mayPaste = true), 2000);
+      return r(false);
     case "check_permissions":
-      return r({ accessibility: false, clipboard: "granted" });
+      return r({ accessibility: mayPaste, clipboard: "granted" });
     case "running_apps":
       return r([{ bundle: "com.apple.Safari", name: "Safari" }, { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }]);
     case "has_notion_token":

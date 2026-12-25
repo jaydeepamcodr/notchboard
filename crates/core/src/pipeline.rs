@@ -85,9 +85,10 @@ mod tests {
 
     #[test]
     fn otp_is_sensitive_unless_detection_off() {
-        assert_eq!(process(&raw("482913"), &Settings::default()), Decision::Sensitive(SensitiveKind::Otp));
+        let code = RawClip { source_bundle: Some("com.apple.MobileSMS".into()), ..raw("482913") };
+        assert_eq!(process(&code, &Settings::default()), Decision::Sensitive(SensitiveKind::Otp));
         let mut s = Settings::default();
         s.privacy.detect_sensitive = false;
-        assert!(matches!(process(&raw("482913"), &s), Decision::Item(_)));
+        assert!(matches!(process(&code, &s), Decision::Item(_)));
     }
 }

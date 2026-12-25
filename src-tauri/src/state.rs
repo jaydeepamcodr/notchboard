@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, RwLock};
 
 use notchboard_core::license::LicenseRecord;
 use notchboard_core::settings::Settings;
-use notchboard_core::store::Store;
+use notchboard_core::store::{Deleted, Store};
 use notchboard_core::types::Geometry;
 
 use crate::queue::Queue;
@@ -32,6 +32,8 @@ pub struct AppState {
     pub queue: Mutex<Queue>,
     /// Change count of a private copy, which must never be put back after pasting.
     pub guarded_copy: AtomicIsize,
+    /// Just deleted cards, for Undo.
+    pub trash: Mutex<Vec<(String, Deleted)>>,
 }
 
 impl AppState {

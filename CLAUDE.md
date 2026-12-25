@@ -109,7 +109,7 @@ npm run dev                                  # browser-only preview at http://lo
 1. App starts with no Dock icon; tray icon appears; onboarding window opens.
 2. Black shape exactly covers the notch (invisible). If it's offset, fix `platform/macos/geometry.rs`.
 3. Menu bar items beside the notch are still clickable (click-through works).
-4. Copy text, a link, an image (⌘⇧⌃4), files in Finder, `#FF5733`, code, `482913` → correct confirmation each time.
+4. Copy text, a link, an image (⌘⇧⌃4), files in Finder, `#FF5733`, code, `Your OTP is 482913` → correct confirmation each time.
 5. Copy a password from 1Password/Passwords app → never stored, no preview.
 6. Hover the notch → shelf opens after ~250 ms, closes ~400 ms after the pointer leaves.
 7. ⌥Space opens/closes the shelf with keyboard focus; ←/→, ↩, ⌘↩ (needs Accessibility), Space, ⌘P, ⌫, Esc.
@@ -182,7 +182,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   values when not Pro), `FREE_MAX_ITEMS = 10`, `FREE_MAX_PINS = 3`, `FREE_MAX_REPLIES = 3`, `FREE_MAX_REMINDERS = 3`, password-manager bundle list, `is_ignored_app`.
 - `sensitive.rs` — concealed pasteboard types (password managers), `detect()`: private keys, API keys (Stripe `sk_/rk_live|test`,
   AWS `AKIA…`, GitHub `ghp_/github_pat_`, Slack `xox?-`, Google `AIza…`, OpenAI/Anthropic `sk-proj-` / `sk-ant-…`), JWT,
-  OTP (6–8 digits; 4–5 only from Messages/Mail), cards (Luhn), Aadhaar (Verhoeff, first digit 2–9), PAN, optional entropy.
+  OTP (bare 4–8 digits only from Messages/Mail/Outlook, or text that says it is a code; never dates), cards (Luhn + known prefixes and lengths), Aadhaar (Verhoeff, first digit 2–9), PAN, optional entropy.
 - `classify.rs` — order: files → image → single http(s) URL → colour → code heuristic → text.
 - `confirm.rs` — builds confirmation labels (`for_item`, `sensitive`, `simple`, `cleared`), preview 40 chars.
 - `pipeline.rs` — `process(raw, settings) → Ignore | Sensitive(kind) | Item(Classified)`.
@@ -250,7 +250,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
   virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -266,7 +266,7 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
 items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
-              paste_index(index), delete_item, pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
+              paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
               toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
 reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
 tools:        save_reply(reply{id?,name,text}), copy_image_text(id), fix_text(id, fix)
@@ -313,7 +313,7 @@ On activation, search + collections are switched on and history goes to 500 item
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
+setting; numbers show while ⌘ is held) · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search (Pro) ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
 Start typing to search (Pro) · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Paste / Open / Pin / Delete.
 Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitch several cards into one copy, right-click menu, drag out.

@@ -85,9 +85,7 @@ pub fn collect(app: &AppHandle, id: &str) -> Option<usize> {
 
 pub fn paste_next(app: &AppHandle) {
     if !platform::can_post_events() {
-        platform::request_post_events();
-        ingest::warn(app, "Allow Accessibility to paste", None);
-        return;
+        return commands::ask_to_paste(app);
     }
     let state = app.state::<AppState>();
     let pasted = loop {

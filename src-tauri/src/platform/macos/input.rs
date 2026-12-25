@@ -8,9 +8,15 @@ use objc2_core_graphics::{
 /// kVK_ANSI_V
 const KEY_V: u16 = 9;
 
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+}
+
 /// Whether we may send key presses to other apps (Accessibility permission).
 pub fn can_post_events() -> bool {
-    CGPreflightPostEventAccess()
+    // The second check notices a permission given while the app is running.
+    CGPreflightPostEventAccess() || unsafe { AXIsProcessTrusted() != 0 }
 }
 
 /// Shows the system prompt / adds the app to the Accessibility list.

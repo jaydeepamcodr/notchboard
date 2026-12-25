@@ -31,6 +31,7 @@ export const copyItem = (id: string, plain = false) => call<void>("copy_item", {
 export const pasteItem = (id: string, plain = false) => call<void>("paste_item", { id, plain });
 export const pasteIndex = (index: number) => call<void>("paste_index", { index });
 export const deleteItem = (id: string) => call<void>("delete_item", { id });
+export const restoreItem = (id: string) => call<void>("restore_item", { id });
 export const pinItem = (id: string, pinned: boolean) => call<void>("pin_item", { id, pinned });
 export const reorderPins = (ids: string[]) => call<void>("reorder_pins", { ids });
 export const setCollection = (id: string, collectionId: string | null) => call<void>("set_collection", { id, collectionId });

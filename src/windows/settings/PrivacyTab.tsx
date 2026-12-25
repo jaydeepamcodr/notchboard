@@ -6,7 +6,7 @@ import type { TabProps } from "./types";
 
 type PatternKey = keyof Settings["privacy"]["patterns"];
 const PATTERNS: { key: PatternKey; label: string; hint?: string }[] = [
-  { key: "otp", label: "One-time codes", hint: "6–8 digit codes (4–5 digits from Messages and Mail)" },
+  { key: "otp", label: "One-time codes", hint: "Codes from Messages, Mail and Outlook, or text like “Your OTP is 482913”" },
   { key: "card", label: "Card numbers", hint: "Checked with the Luhn checksum" },
   { key: "pan", label: "PAN numbers" },
   { key: "aadhaar", label: "Aadhaar numbers", hint: "Checked with the Verhoeff checksum" },
