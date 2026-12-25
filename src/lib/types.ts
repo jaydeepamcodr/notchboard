@@ -1,5 +1,5 @@
-export type Kind = "text" | "link" | "image" | "file" | "color" | "code" | "note" | "task";
-export type ConfirmKind = Kind | "sensitive" | "cleared" | "warning";
+export type Kind = "text" | "link" | "image" | "file" | "color" | "code" | "note" | "task" | "reply";
+export type ConfirmKind = Exclude<Kind, "reply"> | "sensitive" | "cleared" | "warning";
 
 export interface ConfirmPayload {
   kind: ConfirmKind;
@@ -47,6 +47,7 @@ export interface Settings {
     hoverDelayMs: number;
     closeDelayMs: number;
     showBadge: boolean;
+    dropIn: boolean;
     hideInFullscreen: boolean;
     externalDisplays: boolean;
     display: "builtin" | "main" | "all";
@@ -81,6 +82,11 @@ export interface Settings {
     trimWhitespace: boolean;
     fetchLinkTitles: boolean;
     closeShelfOnCopy: boolean;
+    replies: boolean;
+    imageText: boolean;
+    queue: boolean;
+    textFixes: boolean;
+    restoreClipboard: boolean;
   };
   capture: {
     enabled: boolean;
@@ -92,6 +98,8 @@ export interface Settings {
     notionDatabaseId: string;
     remindersList: string;
     copyAfterCapture: boolean;
+    reminders: boolean;
+    reminderSound: boolean;
   };
   privacy: {
     detectSensitive: boolean;
@@ -114,7 +122,7 @@ export interface Settings {
     hideFromCapture: boolean;
     encryptHistory: boolean;
   };
-  shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string };
+  shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string; pasteNext: string };
   state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number };
 }
 
@@ -156,7 +164,24 @@ export interface Item {
   done: boolean;
   tags: string[];
   collectionId?: string;
+  remindAt?: number;
 }
+
+export interface Reminder {
+  id: string;
+  text: string;
+  at: number;
+}
+
+export interface QueueState {
+  /** New copies are added until the first paste. */
+  collecting: boolean;
+  left: number;
+  total: number;
+  next?: string | null;
+}
+
+export type TextFix = "upper" | "lower" | "title" | "json" | "blankLines" | "oneLine";
 
 export interface NoteInput {
   /** Present when editing a saved note. */
@@ -168,9 +193,10 @@ export interface NoteInput {
   /** Undo of a delete: save quietly, without confirming or exporting again. */
   restore?: boolean;
   done?: boolean;
+  remindAt?: number;
 }
 
-export type Filter = "all" | "text" | "link" | "image" | "file" | "code" | "notes" | "pinned";
+export type Filter = "all" | "text" | "link" | "image" | "file" | "code" | "notes" | "replies" | "pinned";
 
 export interface ListQuery {
   filter: Filter;
@@ -229,4 +255,4 @@ export interface RunningApp {
   name: string;
 }
 
-export type OpenVia = "hover" | "hotkey" | "capture" | "tray" | "click";
+export type OpenVia = "hover" | "hotkey" | "capture" | "tray" | "click" | "drop";

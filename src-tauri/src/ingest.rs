@@ -5,6 +5,7 @@ use notchboard_core::classify::Classified;
 use notchboard_core::confirm;
 use notchboard_core::images;
 use notchboard_core::pipeline::{self, Decision};
+use notchboard_core::remind;
 use notchboard_core::sensitive::SensitiveKind;
 use notchboard_core::settings::{SensitiveMode, Settings};
 use notchboard_core::store::{hash_content, Meta, NewItem};
@@ -48,6 +49,7 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
         Decision::Ignore => {}
         Decision::Sensitive(kind) => {
             log::info!("sensitive copy ({kind:?})");
+            state.guard_clipboard(cc);
             if s.history.enabled && kind != SensitiveKind::Concealed && s.privacy.sensitive_mode != SensitiveMode::DontStore {
                 if let Some(t) = cap.raw.text.as_deref() {
                     let mut item = base_item(Kind::Text, &cap.raw);
@@ -66,17 +68,45 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
             }
         }
         Decision::Item(c) => {
+            let mut waiting = None;
             if s.history.enabled {
                 if let Some(item) = build_item(&c, &cap, &s) {
                     let link = c.kind == Kind::Link;
-                    store_item(app, &s, item, link && s.history.fetch_link_titles);
+                    let id = store_item(app, &s, item, link && s.history.fetch_link_titles);
+                    waiting = id.and_then(|id| crate::queue::collect(app, &id));
                 }
             }
             if s.confirm.enabled {
-                let p = confirm::for_item(&c, &s, cap.raw.source_name.as_deref(), cap.raw.source_bundle.as_deref());
+                let mut p = confirm::for_item(&c, &s, cap.raw.source_name.as_deref(), cap.raw.source_bundle.as_deref());
+                if let Some(n) = waiting {
+                    p.label = format!("Added · {n} to paste");
+                }
                 emit_confirm(app, &s, p);
             }
         }
+    }
+}
+
+/// Keep something the user dragged onto the notch. Same privacy rules as a copy, but it was asked for, so pausing doesn't matter.
+pub fn dropped(app: &AppHandle, cap: Captured) {
+    let state = app.state::<AppState>();
+    let mut s = state.settings();
+    s.state.paused = false;
+    if !s.history.enabled {
+        return warn(app, "Clipboard history is off", None);
+    }
+    match pipeline::process(&cap.raw, &s) {
+        Decision::Ignore => warn(app, "Couldn't keep that", None),
+        Decision::Sensitive(_) => warn(app, "Looks private, so it wasn't kept", None),
+        Decision::Item(c) => match build_item(&c, &cap, &s) {
+            Some(item) => {
+                if let Some(id) = store_item(app, &s, item, false) {
+                    let preview = state.store().get(&id).ok().flatten().map(|i| i.preview);
+                    emit_confirm(app, &s, confirm::simple(c.kind.into(), "Kept in your pocket", preview));
+                }
+            }
+            None => warn(app, "Saving this kind is turned off in Settings", None),
+        },
     }
 }
 
@@ -215,6 +245,9 @@ pub fn write_item(app: &AppHandle, id: &str, plain: bool) -> Result<bool, String
         Kind::Link if !plain => ClipWrite::Url { url: full.text.unwrap_or_default() },
         _ => {
             let mut t = full.text.unwrap_or_default();
+            if full.item.kind == Kind::Reply {
+                t = remind::expand(&t, now_ms());
+            }
             if state.is_pro() && s.history.trim_whitespace {
                 t = t.trim().to_string();
             }

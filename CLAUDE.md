@@ -179,7 +179,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `text.rs` — whitespace collapse, middle-truncate by grapheme, preview, counts.
 - `urlclean.rs` — strip `utm_*`, fbclid, gclid… (Pro "clean links").
 - `settings.rs` — the full `Settings` struct (serde camelCase, every field defaulted), `clamp(pro)` (ranges + resets Pro-only
-  values when not Pro), `FREE_MAX_ITEMS = 10`, `FREE_MAX_PINS = 3`, password-manager bundle list, `is_ignored_app`.
+  values when not Pro), `FREE_MAX_ITEMS = 10`, `FREE_MAX_PINS = 3`, `FREE_MAX_REPLIES = 3`, `FREE_MAX_REMINDERS = 3`, password-manager bundle list, `is_ignored_app`.
 - `sensitive.rs` — concealed pasteboard types (password managers), `detect()`: private keys, API keys (Stripe `sk_/rk_live|test`,
   AWS `AKIA…`, GitHub `ghp_/github_pat_`, Slack `xox?-`, Google `AIza…`, OpenAI/Anthropic `sk-proj-` / `sk-ant-…`), JWT,
   OTP (6–8 digits; 4–5 only from Messages/Mail), cards (Luhn), Aadhaar (Verhoeff, first digit 2–9), PAN, optional entropy.
@@ -192,7 +192,10 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `markdown.rs` — Markdown export line format + append, `~` expansion.
 - `license.rs` — `LicenseRecord` (key, instance_id, email, product, status, last_ok_at), `is_active` (30-day grace),
   `needs_revalidation` (7 days), `key_hint`, `status() → LicenseStatus` sent to the UI.
-- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`; `user_version` 1.
+- `remind.rs` — finds a time in a task ("call bank 5pm", "in 20 min", "tomorrow 9am"), fills `{date}` / `{time}` in replies.
+- `transform.rs` — text fixes: `upper lower title json blankLines oneLine`.
+- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`; `user_version` 2 (`remind_at`).
+  Saved replies are items of kind `reply` (name in `meta.title`): only in the `replies` filter, never cleaned up or cleared.
   Insert with dedupe (content hash), list with filters/search (search done in Rust over ≤5000 rows), pins with limit + order,
   collections, tasks done, link titles, cleanup (retention + max items; pinned/notes/tasks never auto-removed; expired hidden),
   clear (keep pinned), re-encrypt, JSON export/import. Text > 1 MB goes to a file.
@@ -207,6 +210,8 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   cleanup, `items:changed`, tray refresh, optional link-title fetch). `emit_confirm` (+ sound/haptics), `write_item`
   (puts an item back on the clipboard honouring plain-text/trim settings), `warn`, `ClipWrite`.
 - `shelf.rs` — open/close/toggle, `Via` (hover, hotkey, capture, tray, click), focus hand-back, `on_blur`, hover watcher thread.
+- `reminders.rs` — 1 s loop; the due reminder drops from the notch (also over full screen) and stays until handled.
+- `queue.rs` — "Paste in order": collects copies or takes picked cards; the paste-next shortcut is only registered while it is active.
 - `notch.rs` — `place` (size/position from geometry, display mode), `watch` (re-place every second, fullscreen hide/show).
 - `settings.rs` — load/save (atomic write), `update()` (clamp, save, side effects: encryption toggle, shortcuts, cleanup,
   placement, `apply()`), `reclamp` (after licence change), `apply` (content protection, show/hide, tray visibility, autostart —
@@ -228,6 +233,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   guarded by `respondsToSelector`), write, schedule clear (only if changeCount unchanged). `input.rs` — Accessibility check/request
   (`CGPreflightPostEventAccess`/`CGRequestPostEventAccess`), post ⌘V (keycode 9). `apps.rs` — frontmost pid, activate pid/self,
   app icons, running apps, fullscreen detection (`CGWindowListCopyWindowInfo` bounds vs screen). `feedback.rs` — haptics + NSSound.
+  `ocr.rs` — on-device text recognition (Vision). `clipboard.rs` also reads drops (drag pasteboard) and snapshots/restores the clipboard.
   `secrets.rs` — Keychain get/set/delete.
 - `capabilities/default.json` (notch window: core + `drag:default`), `capabilities/settings.json` (settings + onboarding:
   core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle, updater placeholder.
@@ -244,7 +250,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
   virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; drafts survive closing the shelf. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -255,13 +261,16 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 ## 8. Commands and events (UI ↔ Rust contract)
 
 Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are plain strings; special codes the UI handles:
-`no_accessibility`, `pin_limit`, `pro_required`.
+`no_accessibility`, `pin_limit`, `reply_limit`, `pro_required`.
 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
 items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, copy_item(id, plain?), paste_item(id, plain?),
               paste_index(index), delete_item, pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
-              toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?}), copy_text(text), copy_file_path(id)
+              toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
+reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
+tools:        save_reply(reply{id?,name,text}), copy_image_text(id), fix_text(id, fix)
+queue:        queue_get, queue_start, queue_set(ids), queue_clear
 collections:  get_collections, save_collection(collection; empty id = new), delete_collection
 drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, reveal_item
 shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
@@ -271,11 +280,11 @@ licence:      license_status, license_activate(key), license_deactivate, open_bu
 export:       set_notion_token(token; empty clears), has_notion_token, test_export, export_history(path), import_history(path)
 app:          open_settings(tab?), check_update, install_update
 ```
-Filters: `all text link image file code notes pinned` (`notes` = notes + tasks).
+Filters: `all text link image file code notes replies pinned` (`notes` = notes + tasks).
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
-`update:available`, and `settings:tab` (to the settings window only).
+`update:available`, `reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:hover bool`, and `settings:tab` (to the settings window only).
 
 ---
 
@@ -287,12 +296,12 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | Section | Settings (default) |
 |---|---|
 | general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
-| notch | enabled (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
+| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
-| history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true) |
-| capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown" \| "notion", Pro), markdownPath ("~/Documents/Notchboard.md"), notionDatabaseId, remindersList, copyAfterCapture (false) |
+| history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false) |
+| capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown" \| "notion", Pro), markdownPath ("~/Documents/Notchboard.md"), notionDatabaseId, remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
 | privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), encryptHistory (Pro) |
-| shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off) |
+| shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active) |
 | state | paused, onboardingDone, lastSeenAt (badge) |
 
 Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.

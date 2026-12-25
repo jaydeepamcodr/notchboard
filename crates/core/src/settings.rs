@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 pub const FREE_MAX_ITEMS: u32 = 10;
 pub const FREE_MAX_PINS: u32 = 3;
+pub const FREE_MAX_REPLIES: u32 = 3;
+pub const FREE_MAX_REMINDERS: u32 = 3;
 
 pub const PASSWORD_MANAGERS: &[&str] = &[
     "com.1password.1password",
@@ -77,6 +79,7 @@ pub struct Notch {
     pub hover_delay_ms: u32,
     pub close_delay_ms: u32,
     pub show_badge: bool,
+    pub drop_in: bool,
     pub hide_in_fullscreen: bool,
     pub external_displays: bool,
     pub display: String,
@@ -94,6 +97,7 @@ impl Default for Notch {
             hover_delay_ms: 250,
             close_delay_ms: 400,
             show_badge: false,
+            drop_in: true,
             hide_in_fullscreen: true,
             external_displays: false,
             display: "builtin".into(),
@@ -149,6 +153,11 @@ pub struct History {
     pub trim_whitespace: bool,
     pub fetch_link_titles: bool,
     pub close_shelf_on_copy: bool,
+    pub replies: bool,
+    pub image_text: bool,
+    pub queue: bool,
+    pub text_fixes: bool,
+    pub restore_clipboard: bool,
 }
 
 impl Default for History {
@@ -171,6 +180,11 @@ impl Default for History {
             trim_whitespace: false,
             fetch_link_titles: false,
             close_shelf_on_copy: true,
+            replies: true,
+            image_text: true,
+            queue: true,
+            text_fixes: true,
+            restore_clipboard: false,
         }
     }
 }
@@ -187,6 +201,8 @@ pub struct Capture {
     pub notion_database_id: String,
     pub reminders_list: String,
     pub copy_after_capture: bool,
+    pub reminders: bool,
+    pub reminder_sound: bool,
 }
 
 impl Default for Capture {
@@ -201,6 +217,8 @@ impl Default for Capture {
             notion_database_id: String::new(),
             reminders_list: String::new(),
             copy_after_capture: false,
+            reminders: true,
+            reminder_sound: true,
         }
     }
 }
@@ -289,6 +307,7 @@ pub struct Shortcuts {
     pub capture: String,
     pub pause: String,
     pub paste_last: String,
+    pub paste_next: String,
 }
 
 impl Default for Shortcuts {
@@ -298,6 +317,7 @@ impl Default for Shortcuts {
             capture: "Alt+Shift+Space".into(),
             pause: "Alt+Shift+P".into(),
             paste_last: String::new(),
+            paste_next: "Alt+Shift+V".into(),
         }
     }
 }

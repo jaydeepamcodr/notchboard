@@ -11,6 +11,8 @@ pub enum Kind {
     Code,
     Note,
     Task,
+    /// Text the user keeps for reuse ("Saved replies"). Never part of the copy history.
+    Reply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +59,7 @@ impl From<Kind> for ConfirmKind {
             Kind::File => ConfirmKind::File,
             Kind::Color => ConfirmKind::Color,
             Kind::Code => ConfirmKind::Code,
-            Kind::Note => ConfirmKind::Note,
+            Kind::Note | Kind::Reply => ConfirmKind::Note,
             Kind::Task => ConfirmKind::Task,
         }
     }
@@ -107,6 +109,8 @@ pub const SHELF_W: f64 = 600.0;
 pub const SHELF_H: f64 = 280.0;
 pub const CONFIRM_W: f64 = 360.0;
 pub const CONFIRM_ROW_H: f64 = 36.0;
+pub const REMINDER_W: f64 = 400.0;
+pub const REMINDER_H: f64 = 78.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -137,6 +141,18 @@ impl Geometry {
         let w = CONFIRM_W.max(self.notch_w + 40.0);
         let cx = self.window_x + self.notch_x + self.notch_w / 2.0;
         Rect { x: cx - w / 2.0, y: self.screen_y, w, h: self.notch_h + CONFIRM_ROW_H }
+    }
+
+    /// Dragging something into this area opens the shelf (screen coordinates).
+    pub fn drop_zone(&self) -> Rect {
+        let x = self.window_x + self.notch_x;
+        Rect { x: x - 70.0, y: self.screen_y, w: self.notch_w + 140.0, h: self.notch_h + 40.0 }
+    }
+
+    /// Area of a reminder (screen coordinates).
+    pub fn reminder_rect(&self) -> Rect {
+        let cx = self.window_x + self.notch_x + self.notch_w / 2.0;
+        Rect { x: cx - REMINDER_W / 2.0, y: self.screen_y, w: REMINDER_W, h: self.notch_h + REMINDER_H }
     }
 
     /// Area of the open shelf (screen coordinates).
@@ -198,6 +214,8 @@ mod tests {
         assert!(g.shelf_rect().contains(756.0, 300.0));
         assert!(!g.shelf_rect().contains(100.0, 10.0));
         assert!(g.confirm_rect().contains(600.0, 60.0));
+        assert!(g.drop_zone().contains(600.0, 70.0) && !g.drop_zone().contains(500.0, 10.0));
+        assert!(g.reminder_rect().contains(600.0, 110.0) && !g.reminder_rect().contains(600.0, 130.0));
         let p = Geometry::for_screen(0.0, 0.0, 1920.0, 1080.0, None, 1.0);
         assert!(p.hover_zone().contains(960.0, 2.0));
         assert!(!p.hover_zone().contains(960.0, 20.0));

@@ -3,20 +3,22 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { flushSync } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as api from "../../lib/api";
-import { onCollectionsChanged, onItemsChanged, subscribeAll } from "../../lib/events";
-import { colorFormats } from "../../lib/format";
+import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, subscribeAll } from "../../lib/events";
+import { colorFormats, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
-import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, Settings } from "../../lib/types";
+import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
 import { accentStyle, Logo, Stitch } from "../../components/brand";
-import { Gear, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
+import { Gear, InOrder, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
 import Preview from "./Preview";
+import RepliesView from "./RepliesView";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "notes", label: "Notes" },
+  { id: "replies", label: "Replies" },
   { id: "text", label: "Text" },
   { id: "link", label: "Links" },
   { id: "image", label: "Images" },
@@ -64,6 +66,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [areaH, setAreaH] = useState(150);
 
   const [picks, setPicks] = useState<string[]>([]);
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const [dropping, setDropping] = useState(false);
   const [writing, setWriting] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [padFocus, setPadFocus] = useState(0);
@@ -98,6 +102,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [loaded]);
   // The notepad also stays available when clipboard history is off.
   const notesView = s.capture.enabled && ((filter === "notes" && !collectionId) || !s.history.enabled);
+  const repliesView = !notesView && s.history.replies && filter === "replies" && !collectionId;
+  const padView = notesView || repliesView;
   const endEditRequest = useCallback(() => setEditId(null), []);
   useAutoGrow(captureRef, capture, QUICK_MAX_H);
   const canSearch = pro && s.history.search;
@@ -107,7 +113,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const say = useCallback((text: string, action?: Notice["action"]) => {
     setNotice({ text, action });
     window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), action ? 6000 : 2500);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), action || text.length > 60 ? 6000 : 2500);
   }, []);
 
   const load = useCallback(async () => {
@@ -138,6 +144,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       onCollectionsChanged(() => canCollections && api.getCollections().then(setCollections)),
     ]);
   }, [load, canCollections]);
+
+  useEffect(() => {
+    api.queueGet().then(setQueue);
+    return subscribeAll([onQueue(setQueue), onDropHover(setDropping)]);
+  }, []);
 
   // Each time the shelf opens: reset selection, check permissions, focus what the user came for.
   useEffect(() => {
@@ -210,6 +221,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         say("Copied. Allow Accessibility to paste directly.", { label: "Allow", run: () => void api.requestAccessibility() });
       } else if (msg === "pin_limit") {
         say("Free plan keeps 3 pins.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });
+      } else if (msg === "reply_limit") {
+        say("Free plan keeps 3 replies.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });
+      } else if (msg === "reminder_limit") {
+        say("Saved, but free keeps 3 reminders.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });
       } else if (msg === "pro_required") {
         say("That's a Pro feature.", { label: "Unlock Pro", run: () => void api.openSettings("pro") });
       } else {
@@ -237,7 +252,15 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
         else if (a === "preview") setPreview(item);
         else if (a === "pick") togglePick(item);
-        else if (a === "toNote" || a === "toTask") {
+        else if (a === "toReply") {
+          const full = await api.getItemFull(item.id);
+          await api.saveReply({ name: "", text: full?.text ?? item.snippet });
+          say("Saved to Replies.");
+        } else if (a === "imageText") {
+          if (pro) say("Reading the image…");
+          await api.copyImageText(item.id);
+          setNotice(null);
+        } else if (a === "toNote" || a === "toTask") {
           const full = await api.getItemFull(item.id);
           await api.saveNote({ task: a === "toTask", text: full?.text ?? item.snippet, tags: [], pinned: false });
         } else if (a === "edit") {
@@ -255,12 +278,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           await api.copyFilePath(item.id);
           say("File path copied");
         } else if (a === "delete") await api.deleteItem(item.id);
+        else if ("fix" in a) await api.fixText(item.id, a.fix);
         else await api.setCollection(item.id, a.collection);
       } catch (e) {
         handleError(e);
       }
     },
-    [handleError, say, togglePick],
+    [handleError, say, togglePick, pro],
   );
 
   async function copyPicks() {
@@ -269,6 +293,19 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       await api.copyText(full.map((f) => f?.text ?? "").filter(Boolean).join("\n"));
       setPicks([]);
       if (s.history.closeShelfOnCopy) void api.shelfClose(true);
+    } catch (e) {
+      handleError(e);
+    }
+  }
+
+  const nextKey = shortcutLabel(s.shortcuts.pasteNext);
+
+  async function startQueue(ids?: string[]) {
+    try {
+      if (ids) await api.queueSet(ids);
+      else await api.queueStart();
+      setPicks([]);
+      say(ids ? `Ready. Press ${nextKey} in any app to paste them one by one.` : `Copy a few things now, then press ${nextKey} to paste them one by one.`);
     } catch (e) {
       handleError(e);
     }
@@ -326,7 +363,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       openNotepad();
       return;
     }
-    if (notesView && !e.metaKey) return;
+    if (padView && !e.metaKey) return;
     if (e.key === "Tab") {
       e.preventDefault();
       if (document.activeElement === captureRef.current) root.current?.focus();
@@ -355,7 +392,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       void api.openSettings();
       return;
     }
-    if (typing || notesView) return;
+    if (typing || padView) return;
 
     const item = items[selected];
     const step = (d: number) => {
@@ -454,6 +491,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }
 
   const isTask = quickTask || (s.capture.prefixes && /^t /i.test(capture));
+  const queueOn = !!queue && (queue.collecting || queue.left > 0);
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
@@ -468,6 +506,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       >
         <Search className="size-3.5" />
       </IconButton>
+      {s.history.queue && s.history.enabled && (
+        <IconButton title={queueOn ? "Stop pasting in order" : "Paste in order: copy several things, then paste them one by one"} on={queueOn} dim={!pro} onClick={() => void (queueOn ? api.queueClear() : startQueue())}>
+          <InOrder className="size-3.5" />
+        </IconButton>
+      )}
       <IconButton title={s.state.paused ? "Resume recording" : "Pause recording"} on={s.state.paused} onClick={() => void api.setPaused(!s.state.paused)}>
         {s.state.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
       </IconButton>
@@ -522,7 +565,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             </div>
           ) : (
             <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-4 overflow-x-auto">
-              {FILTERS.filter((f) => (s.history.enabled ? f.id !== "pinned" || s.history.pinsEnabled : f.id === "notes")).map((f) => (
+              {FILTERS.filter((f) => (s.history.enabled ? (f.id !== "pinned" || s.history.pinsEnabled) && (f.id !== "replies" || s.history.replies) : f.id === "notes")).map((f) => (
                 <FilterTab key={f.id} active={(filter === f.id && !collectionId) || !s.history.enabled} count={items.length} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
                   {f.label}
                 </FilterTab>
@@ -541,12 +584,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </div>
       )}
 
-      <div ref={area} className={`relative min-h-0 flex-1 ${notesView ? "flex" : "-mx-1"}`}>
+      <div ref={area} className={`relative min-h-0 flex-1 ${padView ? "flex" : "-mx-1"}`}>
         {notesView ? (
           <NotesView
             items={items}
             shortcuts={s.capture.prefixes}
             pinsEnabled={s.history.pinsEnabled}
+            reminders={s.capture.reminders}
             animated={animated}
             searching={searchOpen}
             focusKey={openCount + padFocus}
@@ -556,6 +600,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             onError={handleError}
             say={say}
           />
+        ) : repliesView ? (
+          <RepliesView items={items} searching={searchOpen} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
         ) : empty ?? (
           <div
             ref={scrollRef}
@@ -595,6 +641,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                         onMenu={(e) => openMenu(item, e)}
                         onToggleTask={() => void api.toggleTask(item.id)}
                         pinsEnabled={s.history.pinsEnabled}
+                        imageText={s.history.imageText}
                         onQuick={(a) => void act(item, a)}
                         onError={handleError}
                       />
@@ -608,7 +655,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         <AnimatePresence>
           {message && (
             <motion.div
-              className={`absolute bottom-2.5 z-30 flex ${notesView ? "left-[73%] max-w-[52%]" : "left-1/2 max-w-[92%]"} items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]`}
+              className={`absolute bottom-2.5 z-30 flex ${padView ? "left-[73%] max-w-[52%]" : "left-1/2 max-w-[92%]"} items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]`}
               initial={{ opacity: 0, y: 14, x: "-50%" }}
               animate={{ opacity: 1, y: 0, x: "-50%" }}
               exit={{ opacity: 0, y: 8, x: "-50%" }}
@@ -631,7 +678,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </AnimatePresence>
       </div>
 
-      <div className={`min-h-7 shrink-0 items-end gap-4 ${notesView ? "hidden" : "flex"}`}>
+      <div className={`min-h-7 shrink-0 items-end gap-4 ${padView ? "hidden" : "flex"}`}>
         {showCapture && (
           <div className="relative flex min-w-0 flex-1">
             <button
@@ -680,10 +727,28 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                 <button className="btn btn-quiet" onClick={() => setPicks([])}>
                   Clear
                 </button>
+                {s.history.queue && picks.length > 1 && (
+                  <button className="btn" onClick={() => void startQueue(picks)}>
+                    Paste in order
+                  </button>
+                )}
                 <button className="btn btn-primary" onClick={() => void copyPicks()}>
                   {picks.length === 1 ? "Copy 1 card" : `Copy ${picks.length} cards as one`}
                 </button>
               </motion.span>
+            ) : queueOn ? (
+              <span className="flex items-center gap-2 text-[12px] text-ink">
+                {queue.left === 0 ? (
+                  "Copy things to add them"
+                ) : (
+                  <span>
+                    <b className="font-semibold">{queue.left} to paste.</b> Press {nextKey}
+                  </span>
+                )}
+                <button className="btn btn-sm" onClick={() => void api.queueClear()}>
+                  Stop
+                </button>
+              </span>
             ) : needAx ? (
               <button className="btn btn-sm text-alert" onClick={() => void api.requestAccessibility()}>
                 Allow Accessibility for ⌘1–9
@@ -699,6 +764,22 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         )}
       </div>
 
+      <AnimatePresence>
+        {dropping && (
+          <motion.div
+            className="absolute inset-2 z-40 flex items-center justify-center gap-3 rounded-[18px] bg-(--popover) text-[15px] font-semibold text-ink outline-2 -outline-offset-8 outline-[var(--accent)] outline-dashed"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+          >
+            <motion.span className="text-[var(--accent)]" animate={animated ? { y: [0, 5, 0] } : undefined} transition={{ repeat: Infinity, duration: 1 }}>
+              <Logo className="size-10" />
+            </motion.span>
+            Drop it in your pocket
+          </motion.div>
+        )}
+      </AnimatePresence>
       {preview && <Preview item={preview} onClose={() => setPreview(null)} />}
       {menu && (
         <ContextMenu
@@ -708,6 +789,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           pro={pro}
           pinsEnabled={s.history.pinsEnabled}
           collections={s.history.collections || !pro ? collections : null}
+          notes={s.capture.enabled}
+          replies={s.history.replies}
+          fixes={s.history.textFixes}
+          imageText={s.history.imageText}
           onAction={(a) => void act(menu.item, a)}
           onClose={() => setMenu(null)}
         />

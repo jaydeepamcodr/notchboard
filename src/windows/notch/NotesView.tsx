@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import * as api from "../../lib/api";
-import { ago } from "../../lib/format";
+import { ago, whenLabel } from "../../lib/format";
 import { useAutoGrow } from "../../lib/hooks";
 import type { Item } from "../../lib/types";
 import { Logo } from "../../components/brand";
-import { Close, Copy, Pencil, Pin, PinLine, TaskCheck, Trash } from "../../components/icons";
+import { Bell, Close, Copy, Pencil, Pin, PinLine, TaskCheck, Trash } from "../../components/icons";
 
 interface Draft {
   id?: string;
@@ -15,6 +15,9 @@ interface Draft {
   text: string;
   tags: string[];
   pinned: boolean;
+  remindAt?: number;
+  /** The user removed the time we found in the text. */
+  noTime?: boolean;
 }
 
 const EMPTY: Draft = { task: false, text: "", tags: [], pinned: false };
@@ -28,6 +31,7 @@ interface Props {
   /** Understand "t ", "#tag" and a final "!" while typing. */
   shortcuts: boolean;
   pinsEnabled: boolean;
+  reminders: boolean;
   animated: boolean;
   searching: boolean;
   /** Changes each time the shelf opens for writing. */
@@ -39,14 +43,28 @@ interface Props {
   say: (text: string, action?: { label: string; run: () => void }) => void;
 }
 
-export default function NotesView({ items, shortcuts, pinsEnabled, animated, searching, focusKey, editId, onEditStarted, onBusy, onError, say }: Props) {
+export default function NotesView({ items, shortcuts, pinsEnabled, reminders, animated, searching, focusKey, editId, onEditStarted, onBusy, onError, say }: Props) {
   const [draft, setDraftState] = useState<Draft>(kept);
   const [tagText, setTagText] = useState("");
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sheet, setSheet] = useState(0);
   const [show, setShow] = useState<Show>("all");
+  const [found, setFound] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false);
   const pad = useRef<HTMLTextAreaElement>(null);
+  const lookForTime = reminders && draft.task && !draft.id && !draft.remindAt && !draft.noTime;
+  const remindAt = draft.task && reminders ? draft.remindAt ?? (lookForTime ? found : null) : null;
+
+  useEffect(() => {
+    if (!lookForTime || draft.text.trim().includes("\n")) return setFound(null);
+    let live = true;
+    const t = window.setTimeout(() => void api.parseReminder(draft.text).then((f) => live && setFound(f?.at ?? null)), 150);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [lookForTime, draft.text]);
 
   useAutoGrow(pad, `${sheet}${draft.text}`);
 
@@ -76,7 +94,8 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
       try {
         const full = await api.getItemFull(item.id);
         const text = full?.text ?? item.snippet;
-        setDraft({ id: item.id, saved: text, task: item.kind === "task", text, tags: item.tags, pinned: item.pinned });
+        setDraft({ id: item.id, saved: text, task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, remindAt: item.remindAt });
+        setPicking(false);
         setTagText("");
         setSheet((n) => n + 1);
       } catch (e) {
@@ -96,6 +115,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
 
   function clear() {
     setDraft(EMPTY);
+    setPicking(false);
     setTagText("");
     setSheet((n) => n + 1);
   }
@@ -132,7 +152,13 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
     if (!text.trim() || saving) return;
     setSaving(true);
     try {
-      const saved = await api.saveNote({ id: draft.id, task: draft.task, text: text.trim(), tags, pinned });
+      let at = draft.task ? draft.remindAt : undefined;
+      if (lookForTime) {
+        const f = await api.parseReminder(text.trim());
+        if (f) ({ at, text } = f);
+      }
+      const saved = await api.saveNote({ id: draft.id, task: draft.task, text: text.trim(), tags, pinned, remindAt: at });
+      if (at && saved && !saved.remindAt) onError("reminder_limit");
       if (pinned && saved && !saved.pinned) onError("pin_limit");
       setShow("all");
       clear();
@@ -151,7 +177,13 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
     try {
       const tags = addTag(draft.tags, tagText);
       // Newest is listed first, so save from the bottom to keep the order.
-      for (const text of [...lines].reverse()) await api.saveNote({ task: true, text, tags, pinned: false });
+      let full = false;
+      for (const line of [...lines].reverse()) {
+        const f = reminders ? await api.parseReminder(line) : null;
+        const saved = await api.saveNote({ task: true, text: f?.text ?? line, tags, pinned: false, remindAt: f?.at });
+        full ||= !!f && !saved?.remindAt;
+      }
+      if (full) onError("reminder_limit");
       setShow("all");
       clear();
     } catch (e) {
@@ -169,7 +201,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
       const text = full?.text ?? item.snippet;
       say(item.kind === "task" ? "Task deleted." : "Note deleted.", {
         label: "Undo",
-        run: () => void api.saveNote({ task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, restore: true, done: item.done }).catch(onError),
+        run: () => void api.saveNote({ task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, restore: true, done: item.done, remindAt: item.remindAt }).catch(onError),
       });
     } catch (e) {
       onError(e);
@@ -211,7 +243,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
         <motion.section
           key={sheet}
           aria-label={draft.id ? "Edit note" : "New note"}
-          className="flex max-h-full w-[250px] shrink-0 flex-col self-start paper rounded-[10px] bg-[#ffc54d]"
+          className="relative flex max-h-full w-[250px] shrink-0 flex-col self-start paper rounded-[10px] bg-[#ffc54d]"
           initial={animated ? { opacity: 0, y: 16 } : false}
           animate={{ opacity: 1, y: 0, x: 0, rotate: 0 }}
           exit={animated ? { opacity: 0, x: 70, rotate: 5, scale: 0.85 } : { opacity: 0 }}
@@ -235,11 +267,22 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
                 </button>
               ))}
             </div>
+            {draft.task && reminders && (
+              <button
+                aria-expanded={picking}
+                aria-label="Remind me"
+                title="Remind me"
+                className={`btn btn-sm btn-icon ml-auto ${remindAt ? "btn-primary" : ""}`}
+                onClick={() => setPicking(!picking)}
+              >
+                <Bell className="size-3.5" />
+              </button>
+            )}
             {pinsEnabled && (
               <button
                 aria-pressed={draft.pinned}
                 title={draft.pinned ? "Unpin" : "Keep at the front of the shelf"}
-                className={`btn btn-sm ml-auto ${draft.pinned ? "btn-primary" : ""}`}
+                className={`btn btn-sm ${draft.task && reminders ? "" : "ml-auto"} ${draft.pinned ? "btn-primary" : ""}`}
                 onClick={() => setDraft({ ...draft, pinned: !draft.pinned })}
               >
                 <PinLine className="size-3" />
@@ -260,6 +303,28 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
             className="pad-scroll mr-1 min-h-0 resize-none motion-safe:transition-[height] motion-safe:duration-150 bg-transparent py-2 pr-2 pl-3 text-[13px] leading-[18px] outline-none placeholder:text-[#2a1d00]/60"
           />
 
+          {picking && (
+            <TimePicker
+              value={draft.remindAt ?? found ?? undefined}
+              onPick={(at) => {
+                setDraft({ ...draft, remindAt: at });
+                setPicking(false);
+                pad.current?.focus();
+              }}
+              onClose={() => setPicking(false)}
+            />
+          )}
+          {remindAt && (
+            <button
+              title="Remove the reminder"
+              className="mx-3 mb-1 flex h-[22px] shrink-0 items-center gap-1.5 self-start rounded bg-ink/15 px-1.5 text-[11px] font-semibold hover:bg-ink/25"
+              onClick={() => setDraft({ ...draft, remindAt: undefined, noTime: true })}
+            >
+              <Bell className="size-3" />
+              {whenLabel(remindAt)}
+              <Close className="size-2" />
+            </button>
+          )}
           {(ready || draft.id || draft.tags.length > 0) && (
             <div className="no-scrollbar flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-3 text-[11px]">
               {draft.tags.map((t) => (
@@ -375,7 +440,14 @@ export default function NotesView({ items, shortcuts, pinsEnabled, animated, sea
                     {rest(item) && <span className={`text-[11px] leading-[15px] wrap-anywhere whitespace-pre-line text-ink/70 ${draft.id === item.id ? "line-clamp-1" : "line-clamp-4"}`}>{rest(item)}</span>}
                     <span className="flex items-center gap-1.5 text-[10px] leading-[14px] text-ink/60">
                       {item.pinned && <Pin className="size-2.5" />}
-                      {ago(item.lastUsedAt)}
+                      {item.remindAt && !item.done ? (
+                        <span className={`flex items-center gap-1 font-medium ${item.remindAt < Date.now() ? "text-alert" : "text-ink/80"}`}>
+                          <Bell className="size-3" />
+                          {whenLabel(item.remindAt)}
+                        </span>
+                      ) : (
+                        ago(item.lastUsedAt)
+                      )}
                       {item.tags.map((t) => (
                         <span key={t} className="truncate">
                           #{t}
@@ -424,7 +496,61 @@ function addTag(tags: string[], raw: string): string[] {
   return t && !tags.includes(t) ? [...tags, t] : tags;
 }
 
-function RowButton({ label, danger, onClick, children }: { label: string; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
+function TimePicker({ value, onPick, onClose }: { value?: number; onPick: (at: number) => void; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [custom, setCustom] = useState(() => localInput(value ?? Date.now() + 60 * 60_000));
+  useEffect(() => {
+    const away = (e: MouseEvent) => {
+      const el = e.target as HTMLElement;
+      if (!box.current?.contains(el) && !el.closest("[aria-expanded]")) onClose();
+    };
+    window.addEventListener("mousedown", away, true);
+    return () => window.removeEventListener("mousedown", away, true);
+  }, [onClose]);
+  const at = (days: number, hour: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, 0, 0, 0);
+    return d.getTime();
+  };
+  const evening = at(0, 18) > Date.now() + 60_000 ? at(0, 18) : null;
+  const options: [string, number][] = [
+    ["In 10 minutes", Date.now() + 10 * 60_000],
+    ["In 1 hour", Date.now() + 60 * 60_000],
+    ...(evening ? ([["This evening", evening]] as [string, number][]) : []),
+    ["Tomorrow morning", at(1, 9)],
+  ];
+  const time = new Date(custom).getTime();
+  return (
+    <div ref={box} role="dialog" aria-label="Remind me" className="absolute inset-x-2 top-10 z-20 rounded-lg bg-[#fff1cc] p-1 text-[12px] shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
+      {options.map(([label, ms]) => (
+        <button key={label} className="flex w-full items-center rounded-[5px] px-2 py-1 text-left hover:bg-ink hover:text-[#ffc54d]" onClick={() => onPick(ms)}>
+          {label}
+          <span className="ml-auto text-[11px] opacity-70">{whenLabel(ms).replace(/^(Today|Tomorrow) /, "")}</span>
+        </button>
+      ))}
+      <form
+        className="mt-1 flex items-center gap-1 border-t border-ink/15 px-1 pt-1.5 pb-0.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (time > Date.now()) onPick(time);
+        }}
+      >
+        <input type="datetime-local" aria-label="Date and time" value={custom} min={localInput(Date.now())} onChange={(e) => setCustom(e.target.value)} className="min-w-0 flex-1 bg-transparent text-[11px] outline-none" style={{ colorScheme: "light" }} />
+        <button disabled={!(time > Date.now())} className="btn btn-sm btn-primary">
+          Set
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function localInput(ms: number): string {
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+export function RowButton({ label, danger, onClick, children }: { label: string; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button title={label} aria-label={label} className={`btn btn-sm btn-icon ${danger ? "btn-delete" : ""}`} onClick={onClick}>
       {children}

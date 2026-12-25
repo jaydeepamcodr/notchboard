@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use notchboard_core::license::LicenseRecord;
@@ -8,6 +8,8 @@ use notchboard_core::settings::Settings;
 use notchboard_core::store::Store;
 use notchboard_core::types::Geometry;
 
+use crate::queue::Queue;
+use crate::reminders::Reminder;
 use crate::shelf::ShelfState;
 use crate::shortcuts::Action;
 
@@ -25,6 +27,11 @@ pub struct AppState {
     pub hidden_fullscreen: AtomicBool,
     pub shortcuts: Mutex<HashMap<u32, Action>>,
     pub shortcut_errors: Mutex<Vec<String>>,
+    /// The reminder showing in the notch.
+    pub reminder: Mutex<Option<Reminder>>,
+    pub queue: Mutex<Queue>,
+    /// Change count of a private copy, which must never be put back after pasting.
+    pub guarded_copy: AtomicIsize,
 }
 
 impl AppState {
@@ -52,6 +59,18 @@ impl AppState {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn is_own_write(&self, change_count: isize) -> bool {
         self.own_writes.lock().unwrap().contains(&change_count)
+    }
+
+    pub fn guard_clipboard(&self, change_count: isize) {
+        self.guarded_copy.store(change_count, Ordering::Relaxed);
+    }
+
+    pub fn is_guarded(&self, change_count: isize) -> bool {
+        self.guarded_copy.load(Ordering::Relaxed) == change_count
+    }
+
+    pub fn reminder_showing(&self) -> bool {
+        self.reminder.lock().unwrap().is_some()
     }
 
     pub fn is_hidden(&self) -> bool {

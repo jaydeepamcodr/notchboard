@@ -57,6 +57,14 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
           disabled={off}
           onChange={(v) => update((d) => void (d.capture.prefixes = v))}
         />
+        <SwitchRow
+          label="Reminders"
+          hint={<span>Write a time in a task, like “call bank 5pm” or “in 20 min check the oven”, and the notch reminds you. {pro ? "" : "Free keeps 3 at a time."}</span>}
+          checked={c.reminders}
+          disabled={off}
+          onChange={(v) => update((d) => void (d.capture.reminders = v))}
+        />
+        <SwitchRow label="Play a sound with reminders" checked={c.reminderSound} disabled={off || !c.reminders} onChange={(v) => update((d) => void (d.capture.reminderSound = v))} />
         <SwitchRow label="Also copy the note to the clipboard" checked={c.copyAfterCapture} disabled={off} onChange={(v) => update((d) => void (d.capture.copyAfterCapture = v))} />
       </Section>
 

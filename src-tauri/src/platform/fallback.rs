@@ -2,10 +2,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use notchboard_core::types::Geometry;
+use notchboard_core::types::{Geometry, RawClip};
 use tauri::{AppHandle, WebviewWindow};
 
-use crate::ingest::ClipWrite;
+use crate::ingest::{Captured, ClipWrite};
 
 pub fn setup_notch_window(_window: &WebviewWindow) {}
 
@@ -16,6 +16,34 @@ pub fn compute_geometry(_mode: &str, _mouse: Option<(f64, f64)>) -> Option<Geome
 pub fn mouse_location() -> (f64, f64) {
     (-1000.0, -1000.0)
 }
+
+pub fn drag_state() -> (bool, isize) {
+    (false, 0)
+}
+
+pub fn change_count() -> isize {
+    0
+}
+
+pub type Snapshot = Vec<Vec<(String, Vec<u8>)>>;
+
+pub fn snapshot_clipboard() -> Option<Snapshot> {
+    None
+}
+
+pub fn restore_clipboard(_snapshot: &Snapshot) -> isize {
+    0
+}
+
+pub fn read_drag(paths: Vec<String>, _rich: bool) -> Captured {
+    Captured { raw: RawClip { files: paths, ..Default::default() }, image_bytes: None, rtf: None, html: None }
+}
+
+pub fn recognize_text(_image: &[u8]) -> Result<String, String> {
+    Err("Reading text from images is only available on macOS".into())
+}
+
+pub fn wait_for_modifiers() {}
 
 pub fn start_clipboard_monitor(_app: AppHandle) {
     log::warn!("clipboard monitoring is only implemented on macOS");

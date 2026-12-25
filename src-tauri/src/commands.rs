@@ -8,8 +8,10 @@ use notchboard_core::capture;
 use notchboard_core::confirm;
 use notchboard_core::license::LicenseStatus;
 use notchboard_core::now_ms;
-use notchboard_core::settings::{Settings, FREE_MAX_PINS};
-use notchboard_core::store::{hash_content, Collection, Item, ListQuery, NewItem, PinResult};
+use notchboard_core::remind;
+use notchboard_core::settings::{Settings, FREE_MAX_PINS, FREE_MAX_REMINDERS, FREE_MAX_REPLIES};
+use notchboard_core::store::{hash_content, Collection, Item, ListQuery, Meta, NewItem, PinResult};
+use notchboard_core::transform;
 use notchboard_core::types::{ConfirmKind, Geometry, Kind};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -17,6 +19,8 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::ingest;
 use crate::platform;
+use crate::queue::{self, QueueView};
+use crate::reminders::{self, Reminder};
 use crate::shelf;
 use crate::state::AppState;
 use crate::updater::UpdateInfo;
@@ -156,7 +160,11 @@ pub fn copy_item(app: AppHandle, state: State<'_, AppState>, id: String, plain: 
     Ok(())
 }
 
-fn paste(app: &AppHandle, id: &str, plain: bool) -> Res<()> {
+/// `put_back`: return the user's own last copy to the clipboard afterwards, when that is turned on.
+pub fn paste(app: &AppHandle, id: &str, plain: bool, put_back: bool) -> Res<()> {
+    let state = app.state::<AppState>();
+    let put_back = put_back && state.settings().history.restore_clipboard && !state.is_guarded(platform::change_count());
+    let before = if put_back && platform::can_post_events() { platform::snapshot_clipboard() } else { None };
     if !ingest::write_item(app, id, plain)? {
         return Err("Item no longer exists".into());
     }
@@ -164,16 +172,26 @@ fn paste(app: &AppHandle, id: &str, plain: bool) -> Res<()> {
         return Err("no_accessibility".into());
     }
     shelf::close(app, true);
-    thread::spawn(|| {
+    let ours = platform::change_count();
+    let app = app.clone();
+    thread::spawn(move || {
         thread::sleep(Duration::from_millis(150));
+        platform::wait_for_modifiers();
         platform::post_cmd_v();
+        if let Some(before) = before {
+            // Apps read the clipboard a little after ⌘V arrives.
+            thread::sleep(Duration::from_millis(800));
+            if platform::change_count() == ours {
+                app.state::<AppState>().record_own_write(platform::restore_clipboard(&before));
+            }
+        }
     });
     Ok(())
 }
 
 #[tauri::command]
 pub fn paste_item(app: AppHandle, id: String, plain: Option<bool>) -> Res<()> {
-    paste(&app, &id, plain.unwrap_or(false))
+    paste(&app, &id, plain.unwrap_or(false), true)
 }
 
 #[tauri::command]
@@ -182,14 +200,14 @@ pub fn paste_index(app: AppHandle, state: State<'_, AppState>, index: usize) -> 
         return Err("pro_required".into());
     }
     let id = state.store().nth_id(index.saturating_sub(1), now_ms()).map_err(err)?.ok_or("No item at that number")?;
-    paste(&app, &id, false)
+    paste(&app, &id, false, true)
 }
 
 /// Global "paste last item" shortcut.
 pub fn paste_last(app: &AppHandle) {
     let id = app.state::<AppState>().store().latest_id(now_ms()).ok().flatten();
     if let Some(id) = id {
-        match paste(app, &id, false) {
+        match paste(app, &id, false, false) {
             Err(e) if e == "no_accessibility" => ingest::warn(app, "Copied — allow Accessibility to paste", None),
             _ => {}
         }
@@ -242,6 +260,7 @@ pub fn set_collection(app: AppHandle, state: State<'_, AppState>, id: String, co
 pub fn toggle_task(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
     state.store().toggle_done(&id).map_err(err)?;
     let _ = app.emit("items:changed", ());
+    reminders::check(&app);
     Ok(())
 }
 
@@ -259,8 +278,20 @@ pub fn capture(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<
     if !s.capture.enabled {
         return Err("Quick capture is turned off".into());
     }
-    let Some(p) = capture::parse(&text, s.capture.prefixes) else { return Ok(None) };
+    let Some(mut p) = capture::parse(&text, s.capture.prefixes) else { return Ok(None) };
     let pro = state.is_pro();
+    let mut remind_at = None;
+    let mut reminders_full = false;
+    if p.kind == Kind::Task && s.capture.reminders {
+        if let Some((at, rest)) = remind::find_ms(&p.text, now_ms()) {
+            if can_remind(&state, None)? {
+                remind_at = Some(at);
+                p.text = rest;
+            } else {
+                reminders_full = true;
+            }
+        }
+    }
     let collection_id = if pro && s.history.collections {
         p.tags.iter().find_map(|t| state.store().collection_by_name(t).ok().flatten())
     } else {
@@ -282,6 +313,7 @@ pub fn capture(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<
         tags: p.tags.clone(),
         pinned,
         collection_id,
+        remind_at,
         hash: hash_content(kind, Some(&p.text), &[], None),
         ..Default::default()
     };
@@ -289,7 +321,11 @@ pub fn capture(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<
     if s.capture.copy_after_capture {
         ingest::write_item(&app, &id, true)?;
     }
-    let label = if kind == Kind::Task { "Task saved" } else if kind == Kind::Link { "Link saved" } else { "Note saved" };
+    if reminders_full {
+        ingest::warn(&app, "Saved without a reminder", Some(format!("Free keeps {FREE_MAX_REMINDERS} at a time")));
+        return state.store().get(&id).map_err(err);
+    }
+    let label = if remind_at.is_some() { "Reminder set" } else if kind == Kind::Task { "Task saved" } else if kind == Kind::Link { "Link saved" } else { "Note saved" };
     if s.confirm.enabled {
         let ck = if kind == Kind::Task { ConfirmKind::Task } else { ConfirmKind::Note };
         ingest::emit_confirm(&app, &s, confirm::simple(ck, label, Some(notchboard_core::text::preview(&p.text, 40))));
@@ -300,7 +336,12 @@ pub fn capture(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<
     state.store().get(&id).map_err(err)
 }
 
+fn can_remind(state: &AppState, except: Option<&str>) -> Res<bool> {
+    Ok(state.is_pro() || state.store().count_reminders(except).map_err(err)? < FREE_MAX_REMINDERS)
+}
+
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NoteInput {
     id: Option<String>,
     task: bool,
@@ -311,6 +352,8 @@ pub struct NoteInput {
     restore: bool,
     #[serde(default)]
     done: bool,
+    #[serde(default)]
+    remind_at: Option<i64>,
 }
 
 /// Save a note or task from the notepad: a new one, or changes to an existing one when `id` is set.
@@ -359,8 +402,15 @@ pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) ->
         // At the free pin limit the note is still saved; the UI sees `pinned: false` and explains.
         state.store().set_pinned(&id, note.pinned, max).map_err(err)?;
     }
+    let mut remind_at = note.remind_at.filter(|_| note.task && !note.done && s.capture.reminders);
+    if remind_at.is_some() && !can_remind(&state, Some(&id))? {
+        // Like pins: the task is saved, and the UI explains why there is no reminder.
+        remind_at = None;
+    }
+    state.store().set_reminder(&id, remind_at).map_err(err)?;
     let _ = app.emit("items:changed", ());
     crate::tray::refresh(&app);
+    reminders::check(&app);
     if !note.restore {
         if note.id.is_none() && s.capture.copy_after_capture {
             ingest::write_item(&app, &id, true)?;
@@ -368,6 +418,7 @@ pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) ->
         if s.confirm.enabled {
             let label = match (note.id.is_some(), note.task) {
                 (true, _) => "Changes saved",
+                (false, true) if remind_at.is_some() => "Reminder set",
                 (false, true) => "Task saved",
                 (false, false) => "Note saved",
             };
@@ -379,6 +430,185 @@ pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) ->
         }
     }
     state.store().get(&id).map_err(err)
+}
+
+// ---------- reminders ----------
+
+#[derive(Serialize)]
+pub struct FoundTime {
+    at: i64,
+    text: String,
+}
+
+/// The time written in a task, and the task without it.
+#[tauri::command]
+pub fn parse_reminder(state: State<'_, AppState>, text: String) -> Option<FoundTime> {
+    if !state.settings().capture.reminders {
+        return None;
+    }
+    remind::find_ms(&text, now_ms()).map(|(at, text)| FoundTime { at, text })
+}
+
+#[tauri::command]
+pub fn get_reminder(state: State<'_, AppState>) -> Option<Reminder> {
+    state.reminder.lock().unwrap().clone()
+}
+
+/// `action`: "done", "snooze" (with `minutes`) or "dismiss" (keeps the task).
+#[tauri::command]
+pub fn reminder_action(app: AppHandle, state: State<'_, AppState>, id: String, action: String, minutes: Option<i64>) -> Res<()> {
+    match action.as_str() {
+        "done" => {
+            if state.store().get(&id).map_err(err)?.is_some_and(|i| !i.done) {
+                state.store().toggle_done(&id).map_err(err)?;
+            }
+        }
+        "snooze" => {
+            let at = now_ms() + minutes.unwrap_or(10).clamp(1, 7 * 24 * 60) * 60_000;
+            state.store().set_reminder(&id, Some(at)).map_err(err)?;
+        }
+        _ => state.store().set_reminder(&id, None).map_err(err)?,
+    }
+    shelf::hand_back_focus(&state);
+    let _ = app.emit("items:changed", ());
+    reminders::check(&app);
+    Ok(())
+}
+
+// ---------- saved replies ----------
+
+#[derive(Deserialize)]
+pub struct ReplyInput {
+    id: Option<String>,
+    name: String,
+    text: String,
+}
+
+#[tauri::command]
+pub fn save_reply(app: AppHandle, state: State<'_, AppState>, reply: ReplyInput) -> Res<()> {
+    let s = state.settings();
+    if !s.history.replies {
+        return Err("Saved replies are turned off in Settings".into());
+    }
+    if reply.text.trim().is_empty() {
+        return Ok(());
+    }
+    let name = Some(reply.name.trim()).filter(|n| !n.is_empty());
+    match &reply.id {
+        Some(id) => {
+            if !state.store().update_reply(id, name, &reply.text).map_err(err)? {
+                return Err("This reply no longer exists".into());
+            }
+        }
+        None => {
+            if !state.is_pro() && state.store().count_replies().map_err(err)? >= FREE_MAX_REPLIES {
+                return Err("reply_limit".into());
+            }
+            let item = NewItem {
+                kind: Some(Kind::Reply),
+                hash: hash_content(Kind::Reply, Some(&reply.text), &[], None),
+                meta: Meta { title: name.map(str::to_string), ..Default::default() },
+                text: Some(reply.text),
+                ..Default::default()
+            };
+            ingest::store_item(&app, &s, item, false).ok_or("Could not save")?;
+        }
+    }
+    let _ = app.emit("items:changed", ());
+    Ok(())
+}
+
+// ---------- text tools ----------
+
+const IMAGE_FILES: [&str; 8] = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"];
+
+/// Read the text in an image card (or a single image file) and copy it. Everything happens on this Mac.
+#[tauri::command(async)]
+pub fn copy_image_text(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let s = state.settings();
+    if !state.is_pro() {
+        return Err("pro_required".into());
+    }
+    if !s.history.image_text {
+        return Err("Copying text from images is turned off in Settings".into());
+    }
+    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let bytes = match (&full.item.kind, full.item.files.as_slice()) {
+        (Kind::File, [f]) => {
+            let path = PathBuf::from(&f.path);
+            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !IMAGE_FILES.contains(&ext.as_str()) {
+                return Err("That file isn't an image".into());
+            }
+            fs::read(path).map_err(|_| "The file was moved or deleted")?
+        }
+        _ => full.image_png.ok_or("image file missing")?,
+    };
+    let text = platform::recognize_text(&bytes)?;
+    if text.trim().is_empty() {
+        return Err("No text found in this image".into());
+    }
+    copy_result(&app, text);
+    Ok(())
+}
+
+/// Copy a tidied version of a card's text. The original stays as it is.
+#[tauri::command]
+pub fn fix_text(app: AppHandle, state: State<'_, AppState>, id: String, fix: String) -> Res<()> {
+    if !state.is_pro() {
+        return Err("pro_required".into());
+    }
+    let text = state.store().get_full(&id).map_err(err)?.and_then(|f| f.text).ok_or("Item no longer exists")?;
+    let text = transform::apply(&fix, &text)?;
+    copy_result(&app, text);
+    Ok(())
+}
+
+/// A new copy: it goes into history and is confirmed like any other.
+fn copy_result(app: &AppHandle, text: String) {
+    platform::write_clipboard(&ingest::ClipWrite::Text { text, rtf: None, html: None });
+    if app.state::<AppState>().settings().history.close_shelf_on_copy {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || shelf::close(&handle, true));
+    }
+}
+
+// ---------- paste in order ----------
+
+fn queue_allowed(state: &AppState) -> Res<()> {
+    let s = state.settings();
+    if !state.is_pro() {
+        return Err("pro_required".into());
+    }
+    if !s.history.queue || !s.history.enabled {
+        return Err("Paste in order is turned off in Settings".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn queue_get(app: AppHandle) -> QueueView {
+    queue::view(&app)
+}
+
+/// Collect the next copies, to paste them one by one.
+#[tauri::command]
+pub fn queue_start(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    queue_allowed(&state)?;
+    queue::start(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn queue_set(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> Res<()> {
+    queue_allowed(&state)?;
+    queue::set(&app, ids);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn queue_clear(app: AppHandle) {
+    queue::clear(&app);
 }
 
 // ---------- collections ----------
@@ -436,6 +666,7 @@ fn generic_icon(state: &AppState) -> String {
 /// What to hand to the native drag session: file paths for images/files, the full text otherwise.
 #[tauri::command]
 pub fn prepare_drag(state: State<'_, AppState>, id: String) -> Res<DragPayload> {
+    state.shelf.own_drag_started();
     let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
     match full.item.kind {
         Kind::File => {

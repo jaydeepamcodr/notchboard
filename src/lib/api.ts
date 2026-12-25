@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import { isTauri } from "./tauri";
 import type {
-  AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, RunningApp,
-  Settings, UpdateInfo,
+  AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, QueueState,
+  Reminder, RunningApp, Settings, TextFix, UpdateInfo,
 } from "./types";
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -37,6 +37,17 @@ export const toggleTask = (id: string) => call<void>("toggle_task", { id });
 export const clearHistory = (keepPinned: boolean) => call<number>("clear_history", { keepPinned });
 export const capture = (text: string) => call<Item | null>("capture", { text });
 export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
+
+export const parseReminder = (text: string) => call<{ at: number; text: string } | null>("parse_reminder", { text });
+export const getReminder = () => call<Reminder | null>("get_reminder");
+export const reminderAction = (id: string, action: "done" | "snooze" | "dismiss", minutes?: number) => call<void>("reminder_action", { id, action, minutes });
+export const saveReply = (reply: { id?: string; name: string; text: string }) => call<void>("save_reply", { reply });
+export const copyImageText = (id: string) => call<void>("copy_image_text", { id });
+export const fixText = (id: string, fix: TextFix) => call<void>("fix_text", { id, fix });
+export const queueGet = () => call<QueueState>("queue_get");
+export const queueStart = () => call<void>("queue_start");
+export const queueSet = (ids: string[]) => call<void>("queue_set", { ids });
+export const queueClear = () => call<void>("queue_clear");
 
 export const getCollections = () => call<Collection[]>("get_collections");
 export const saveCollection = (collection: Collection) => call<Collection>("save_collection", { collection });

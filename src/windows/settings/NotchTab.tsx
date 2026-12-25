@@ -18,8 +18,9 @@ export default function NotchTab({ s, update, pro }: TabProps) {
         <Row label="Close after leaving" disabled={!n.enabled}>
           <Slider value={n.closeDelayMs} min={100} max={2000} step={100} format={(v) => `${v} ms`} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.closeDelayMs = v))} />
         </Row>
+        <SwitchRow label="Open when you drag something to the notch" hint="Drop files, pictures, links or text to keep them as cards." checked={n.dropIn} disabled={!n.enabled || !s.history.enabled} onChange={(v) => update((d) => void (d.notch.dropIn = v))} />
         <SwitchRow label="Show a badge with new items" hint="Counts copies since you last opened the shelf." checked={n.showBadge} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.showBadge = v))} />
-        <SwitchRow label="Hide when an app is full screen" checked={n.hideInFullscreen} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.hideInFullscreen = v))} />
+        <SwitchRow label="Hide when an app is full screen" hint="Reminders still show." checked={n.hideInFullscreen} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.hideInFullscreen = v))} />
         <Row label="Display" hint="Macs without a notch get a small pill at the top of the screen." disabled={!n.enabled}>
           <Select
             value={n.display}

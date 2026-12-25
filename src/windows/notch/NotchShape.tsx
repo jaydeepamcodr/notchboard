@@ -1,9 +1,10 @@
 import { AnimatePresence, motion, useReducedMotion, type Transition } from "motion/react";
-import type { Geometry, Settings } from "../../lib/types";
+import type { Geometry, Reminder, Settings } from "../../lib/types";
 import { Pause } from "../../components/icons";
 import { onColor } from "../../components/brand";
 import ConfirmView from "./ConfirmView";
 import type { ShelfOpen, Shown } from "./NotchApp";
+import ReminderView, { REMINDER_H, REMINDER_W } from "./ReminderView";
 import Shelf from "./Shelf";
 
 const CONFIRM_W = 360;
@@ -23,6 +24,7 @@ interface Props {
   dark: boolean;
   shown: Shown | null;
   shelf: ShelfOpen | null;
+  reminder: Reminder | null;
   badge: number;
 }
 
@@ -75,9 +77,10 @@ function Ear({ side, show }: { side: "left" | "right"; show: boolean }) {
   );
 }
 
-export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, badge }: Props) {
+export default function NotchShape({ geometry: g, settings: s, pro, dark, shown, shelf, reminder, badge }: Props) {
   const reduceMotion = useReducedMotion();
-  const confirming = shown !== null && !shelf && s.confirm.enabled;
+  const reminding = reminder !== null && !shelf;
+  const confirming = shown !== null && !shelf && !reminding && s.confirm.enabled;
   const topPad = g.hasNotch ? g.notchH : 6;
 
   let width = g.notchW;
@@ -87,6 +90,10 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
     width = SHELF_W;
     height = topPad + SHELF_H;
     radius = SHELF_RADIUS;
+  } else if (reminding) {
+    width = REMINDER_W;
+    height = g.notchH + REMINDER_H;
+    radius = SHELF_RADIUS;
   } else if (confirming) {
     width = Math.max(CONFIRM_W, g.notchW + 40);
     height = g.notchH + CONFIRM_ROW_H;
@@ -94,7 +101,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
   }
   const centre = g.notchX + g.notchW / 2;
   const left = centre - width / 2;
-  const visible = g.hasNotch || confirming || shelf !== null;
+  const visible = g.hasNotch || confirming || reminding || shelf !== null;
 
   const transition: Transition =
     reduceMotion || s.notch.animation === "fade"
@@ -103,7 +110,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
         ? { duration: 0.1 }
         : { type: "spring", stiffness: 420, damping: 32 };
 
-  const idle = !shelf && !confirming;
+  const idle = !shelf && !confirming && !reminding;
   const light = !dark && shelf !== null;
   return (
     <>
@@ -126,6 +133,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
           transition={transition}
         >
           <AnimatePresence mode="wait">
+            {reminding && <ReminderView key={reminder.id} reminder={reminder} top={g.notchH} settings={s} />}
             {confirming && shown && (
               <ConfirmView key={shown.id} payload={shown} top={g.notchH} height={CONFIRM_ROW_H} settings={s} />
             )}

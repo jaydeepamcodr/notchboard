@@ -43,13 +43,15 @@ pub fn watch(app: AppHandle) {
         .expect("spawn geometry watcher");
 }
 
-fn check_fullscreen(app: &AppHandle) {
+/// Hides over full-screen apps, except while a reminder is waiting.
+pub fn check_fullscreen(app: &AppHandle) {
     let state = app.state::<AppState>();
     let s = state.settings();
     let geo = state.geometry.read().unwrap().clone();
     let hide = s.notch.enabled
         && s.notch.hide_in_fullscreen
         && !state.shelf.is_open()
+        && !state.reminder_showing()
         && geo.as_ref().is_some_and(platform::frontmost_is_fullscreen);
     if state.hidden_fullscreen.swap(hide, Ordering::Relaxed) == hide {
         return;

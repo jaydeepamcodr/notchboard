@@ -2,12 +2,12 @@ import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent }
 import { motion } from "motion/react";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { errorText, getItemFull, prepareDrag, shelfSetInteractive } from "../../lib/api";
-import { ago, bytes } from "../../lib/format";
+import { ago, bytes, whenLabel } from "../../lib/format";
 import { isTauri } from "../../lib/tauri";
 import type { Item } from "../../lib/types";
 import { onColor } from "../../components/brand";
-import { LockLine, OpenOut, PasteIn, Pin, PinLine, Trash } from "../../components/icons";
-import type { MenuAction } from "./ContextMenu";
+import { Bell, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
+import { isImageFile, type MenuAction } from "./ContextMenu";
 
 export const CARD_W = 150;
 export const GRID_W = 136;
@@ -28,13 +28,14 @@ interface Props {
   onMenu: (e: ReactMouseEvent) => void;
   onToggleTask: () => void;
   pinsEnabled: boolean;
+  imageText: boolean;
   onQuick: (a: MenuAction) => void;
   onError: (msg: string) => void;
 }
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, onQuick, onError }: Props) {
+function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, onQuick, onError }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -102,6 +103,8 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
   const paper = item.kind === "note" && !item.sensitive;
   const denim = item.kind === "code" && !item.sensitive;
   const solid = paper || swatch !== null;
+  const readable = imageText && !missing && (item.kind === "image" || isImageFile(item));
+  const extra = item.kind === "link" || readable;
   const fresh = Date.now() - item.createdAt < 1500;
   const enter = dealDelay !== null ? { opacity: 0, y: -26, rotate: -2 } : animated && fresh ? { opacity: 0, y: -30, scale: 0.85 } : false;
 
@@ -155,7 +158,16 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
         ) : (
           item.sourceName && <span className="truncate">{item.sourceName}</span>
         )}
-        <span className={`ml-auto shrink-0 tabular-nums ${picked ? "invisible" : ""}`}>{ago(item.lastUsedAt)}</span>
+        <span className={`ml-auto shrink-0 tabular-nums flex items-center gap-1 ${picked ? "invisible" : ""} ${item.remindAt && item.remindAt < Date.now() ? "text-alert" : ""}`}>
+          {item.remindAt && !item.done ? (
+            <>
+              <Bell className="size-3" />
+              {whenLabel(item.remindAt)}
+            </>
+          ) : (
+            ago(item.lastUsedAt)
+          )}
+        </span>
         {item.pinned && <Pin className="size-2.5 shrink-0" />}
       </div>
       {!picked && number === undefined && (
@@ -165,7 +177,7 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
           onMouseUp={(e) => e.stopPropagation()}
         >
           <button className="btn btn-sm btn-primary min-w-0 flex-1" title="Paste into the app you were using" onClick={() => onQuick("paste")}>
-            {item.kind !== "link" && !compact && <PasteIn className="size-3.5" />}
+            {!extra && !compact && <PasteIn className="size-3.5" />}
             Paste
           </button>
           {item.kind === "link" && (
@@ -173,7 +185,12 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
               <OpenOut className="size-3.5" />
             </QuickButton>
           )}
-          {pinsEnabled && (
+          {readable && (
+            <QuickButton label="Copy text from image" onClick={() => onQuick("imageText")}>
+              <ScanText className="size-3.5" />
+            </QuickButton>
+          )}
+          {pinsEnabled && !(compact && extra) && (
             <QuickButton label={item.pinned ? "Unpin" : "Pin"} on={item.pinned} onClick={() => onQuick("pin")}>
               <PinLine className="size-3.5" />
             </QuickButton>

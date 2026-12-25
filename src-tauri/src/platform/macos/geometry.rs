@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use notchboard_core::types::Geometry;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSEvent, NSScreen};
+use objc2_app_kit::{NSEvent, NSPasteboard, NSPasteboardNameDrag, NSScreen};
 
 /// Height of the menu-bar screen, needed to flip AppKit's bottom-left y axis. Updated on the main thread.
 static PRIMARY_H: AtomicU64 = AtomicU64::new(0);
@@ -15,6 +15,14 @@ fn primary_h() -> f64 {
 pub fn mouse_location() -> (f64, f64) {
     let p = unsafe { NSEvent::mouseLocation() };
     (p.x, primary_h() - p.y)
+}
+
+/// Whether the mouse button is down, and a counter that goes up each time a drag starts anywhere.
+pub fn drag_state() -> (bool, isize) {
+    unsafe {
+        let pressed = NSEvent::pressedMouseButtons() & 1 == 1;
+        (pressed, NSPasteboard::pasteboardWithName(NSPasteboardNameDrag).changeCount())
+    }
 }
 
 /// Pick the screen for the notch window and measure it. Main thread only.

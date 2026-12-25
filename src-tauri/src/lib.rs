@@ -5,6 +5,8 @@ mod license;
 mod links;
 mod notch;
 mod platform;
+mod queue;
+mod reminders;
 mod settings;
 mod shelf;
 mod shortcuts;
@@ -14,7 +16,7 @@ mod updater;
 mod windows;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicIsize};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -67,6 +69,9 @@ pub fn run() {
                 hidden_fullscreen: AtomicBool::new(false),
                 shortcuts: Mutex::new(HashMap::new()),
                 shortcut_errors: Mutex::new(Vec::new()),
+                reminder: Mutex::new(None),
+                queue: Mutex::new(queue::Queue::default()),
+                guarded_copy: AtomicIsize::new(-1),
             });
             let handle = app.handle().clone();
 
@@ -83,6 +88,7 @@ pub fn run() {
             platform::start_clipboard_monitor(handle.clone());
             shortcuts::register_all(&handle);
             settings::apply(&handle);
+            reminders::watch(handle.clone());
             start_cleanup(handle.clone());
             license::revalidate_if_needed(handle.clone());
             updater::auto_check(handle.clone());
@@ -94,8 +100,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "notch" {
-                if let WindowEvent::Focused(false) = event {
-                    shelf::on_blur(window.app_handle());
+                match event {
+                    WindowEvent::Focused(false) => shelf::on_blur(window.app_handle()),
+                    WindowEvent::DragDrop(e) => shelf::on_drag(window.app_handle(), e),
+                    _ => {}
                 }
             }
         })
@@ -118,6 +126,16 @@ pub fn run() {
             commands::set_collection,
             commands::toggle_task,
             commands::save_note,
+            commands::parse_reminder,
+            commands::get_reminder,
+            commands::reminder_action,
+            commands::save_reply,
+            commands::copy_image_text,
+            commands::fix_text,
+            commands::queue_get,
+            commands::queue_start,
+            commands::queue_set,
+            commands::queue_clear,
             commands::clear_history,
             commands::capture,
             commands::get_collections,

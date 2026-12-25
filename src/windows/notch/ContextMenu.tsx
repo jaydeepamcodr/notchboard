@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { colorFormats } from "../../lib/format";
-import type { Collection, Item } from "../../lib/types";
+import type { Collection, Item, TextFix } from "../../lib/types";
 
 export type MenuAction =
   | "copy"
@@ -19,7 +19,19 @@ export type MenuAction =
   | "edit"
   | "toNote"
   | "toTask"
+  | "toReply"
+  | "imageText"
+  | { fix: TextFix }
   | { collection: string | null };
+
+const FIXES: [TextFix, string][] = [
+  ["upper", "UPPERCASE"],
+  ["lower", "lowercase"],
+  ["title", "Title Case"],
+  ["oneLine", "Join into One Line"],
+  ["blankLines", "Remove Empty Lines"],
+  ["json", "Tidy JSON"],
+];
 
 interface Props {
   item: Item;
@@ -28,14 +40,20 @@ interface Props {
   pro: boolean;
   pinsEnabled: boolean;
   collections: Collection[] | null;
+  notes: boolean;
+  replies: boolean;
+  fixes: boolean;
+  imageText: boolean;
   onAction: (a: MenuAction) => void;
   onClose: () => void;
 }
 
-export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, onAction, onClose }: Props) {
+export const isImageFile = (i: Item) => i.kind === "file" && i.files.length === 1 && /\.(png|jpe?g|heic|tiff?|gif|webp)$/i.test(i.files[0].name);
+
+export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, onAction, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
-  const [sub, setSub] = useState(false);
+  const [sub, setSub] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -61,14 +79,14 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
   const text = !files && item.kind !== "color";
   const formats = item.kind === "color" ? colorFormats(item.meta.hex ?? item.preview) : null;
 
-  const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean } = {}) => (
+  const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean; keep?: boolean } = {}) => (
     <button
       key={label}
       disabled={opts.disabled}
       className={`group/entry flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${
         opts.danger ? "hover:bg-red-600 hover:text-white" : "hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
       }`}
-      onMouseEnter={() => setSub(false)}
+      onMouseEnter={() => opts.keep || setSub(null)}
       onClick={() => {
         onAction(a);
         onClose();
@@ -78,12 +96,27 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {opts.hint && <span className="ml-auto pl-4 text-ink/55 group-hover/entry:text-inherit">{opts.hint}</span>}
     </button>
   );
+  const submenu = (id: string, label: string, enabled: boolean, up: boolean, children: React.ReactNode) => (
+    <div className="relative" onMouseEnter={() => setSub(id)}>
+      <button
+        disabled={!enabled}
+        aria-haspopup="menu"
+        className={`flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${sub === id && enabled ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""}`}
+      >
+        {label} {enabled ? "" : "(Pro)"}
+        <span className="ml-auto pl-4 opacity-60">▸</span>
+      </button>
+      {sub === id && enabled && (
+        <div className={`absolute ${up ? "-bottom-1" : "-top-1"} ${pos.x > 300 ? "right-full" : "left-full"} min-w-[150px] rounded-lg border border-ink/10 bg-(--popover) p-1 whitespace-nowrap shadow-2xl`}>{children}</div>
+      )}
+    </div>
+  );
   const sep = (k: string) => <div key={k} className="my-0.5 h-px bg-ink/10" />;
 
   return (
     <div
       ref={ref}
-      className="absolute z-50 min-w-[180px] rounded-lg border border-ink/10 bg-(--popover) p-1 text-[12px] text-ink shadow-2xl"
+      className="absolute z-50 w-max min-w-[180px] rounded-lg border border-ink/10 bg-(--popover) p-1 text-[12px] text-ink shadow-2xl"
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -97,27 +130,30 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {!files && !item.sensitive && entry("Stitch with Others", "pick", { hint: "⇧ click" })}
       {sep("s1")}
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
-      {collections && (
-        <div className="relative" onMouseEnter={() => setSub(true)}>
-          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-40">
-            Add to Collection {pro ? "" : "(Pro)"}
-            <span className="ml-auto pl-4 text-ink/55">▸</span>
-          </button>
-          {sub && pro && (
-            <div className={`absolute top-0 ${pos.x > 300 ? "right-full mr-1" : "left-full ml-1"} min-w-[150px] rounded-lg border border-ink/10 bg-(--popover) p-1 shadow-2xl`}>
-              {item.collectionId && entry("Remove from collection", { collection: null })}
-              {collections.length === 0 && <div className="px-2 py-1 text-ink/55">No collections yet</div>}
-              {collections.map((c) => entry(`${c.emoji ?? ""} ${c.name}`.trim(), { collection: c.id }, { disabled: c.id === item.collectionId }))}
-            </div>
-          )}
-        </div>
-      )}
+      {collections &&
+        submenu("collection", "Add to Collection", pro, false, (
+          <>
+            {item.collectionId && entry("Remove from collection", { collection: null }, { keep: true })}
+            {collections.length === 0 && <div className="px-2 py-1 text-ink/55">No collections yet</div>}
+            {collections.map((c) => entry(`${c.emoji ?? ""} ${c.name}`.trim(), { collection: c.id }, { disabled: c.id === item.collectionId, keep: true }))}
+          </>
+        ))}
       {entry("Preview", "preview", { hint: "Space" })}
       {item.kind === "link" && entry("Open Link", "openLink")}
       {files && entry("Show in Finder", "reveal")}
       {item.kind === "file" && entry("Copy File Path", "copyPath")}
-      {(item.kind === "text" || item.kind === "link") && !item.sensitive && entry("Save as Note", "toNote")}
-      {item.kind === "text" && !item.sensitive && entry("Save as Task", "toTask")}
+      {imageText && (item.kind === "image" || isImageFile(item)) && entry(pro ? "Copy Text from Image" : "Copy Text from Image (Pro)", "imageText")}
+      {fixes && text && item.kind !== "link" && !item.sensitive && submenu("fix", "Fix Text", pro, true, FIXES.map(([fix, label]) => entry(label, { fix }, { keep: true })))}
+      {(item.kind === "text" || item.kind === "link") &&
+        !item.sensitive &&
+        (notes || replies) &&
+        submenu("save", "Save as", true, true, (
+          <>
+            {notes && entry("Note", "toNote", { keep: true })}
+            {notes && item.kind === "text" && entry("Task", "toTask", { keep: true })}
+            {replies && entry("Reply", "toReply", { keep: true })}
+          </>
+        ))}
       {sep("s2")}
       {entry("Delete", "delete", { danger: true, hint: "⌫" })}
     </div>

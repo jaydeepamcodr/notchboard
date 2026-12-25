@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getGeometry, getItems, shelfClose } from "../../lib/api";
+import { getGeometry, getItems, getReminder, shelfClose } from "../../lib/api";
 import { useAppearance } from "../../lib/appearance";
 import * as bus from "../../lib/bus";
-import { onConfirm, onFullscreen, onGeometry, onItemsChanged, onShelfClose, onShelfOpen, subscribeAll } from "../../lib/events";
+import { onConfirm, onFullscreen, onGeometry, onItemsChanged, onReminder, onShelfClose, onShelfOpen, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
 import { isTauri } from "../../lib/tauri";
-import type { ConfirmPayload, Geometry, OpenVia } from "../../lib/types";
+import type { ConfirmPayload, Geometry, OpenVia, Reminder } from "../../lib/types";
 import NotchShape from "./NotchShape";
 import PreviewControls, { PREVIEW_NOTCH } from "./PreviewControls";
 
@@ -24,6 +24,7 @@ export default function NotchApp() {
   const [geometry, setGeometry] = useState<Geometry>(PREVIEW_NOTCH);
   const [shown, setShown] = useState<Shown | null>(null);
   const [shelf, setShelf] = useState<ShelfOpen | null>(null);
+  const [reminder, setReminder] = useState<Reminder | null>(null);
   const [hidden, setHidden] = useState(false);
   const [badge, setBadge] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -48,12 +49,14 @@ export default function NotchApp() {
 
   useEffect(() => {
     getGeometry().then((g) => g && setGeometry(g));
+    getReminder().then(setReminder);
     return subscribeAll([
       onConfirm(show),
       onGeometry(setGeometry),
       onShelfOpen((p) => openShelf(p.via)),
       onShelfClose(() => setShelf(null)),
       onFullscreen(setHidden),
+      onReminder(setReminder),
     ]);
   }, [show, openShelf]);
 
@@ -84,6 +87,7 @@ export default function NotchApp() {
         dark={dark}
         shown={shown}
         shelf={shelf}
+        reminder={reminder}
         badge={shelf ? 0 : badge}
       />
       {!isTauri && (

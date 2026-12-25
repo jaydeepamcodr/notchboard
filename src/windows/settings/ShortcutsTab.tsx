@@ -12,6 +12,7 @@ const ROWS: { key: Key; label: string; hint?: string }[] = [
   { key: "capture", label: "Quick capture", hint: "Opens the shelf with the note field focused." },
   { key: "pause", label: "Pause or resume recording" },
   { key: "pasteLast", label: "Paste the last item", hint: "Needs Accessibility permission." },
+  { key: "pasteNext", label: "Paste the next item in order", hint: "Only used while items are waiting. Needs Accessibility permission." },
 ];
 
 const SHELF_KEYS: [string, string][] = [

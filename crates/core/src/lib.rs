@@ -6,10 +6,12 @@ pub mod images;
 pub mod license;
 pub mod markdown;
 pub mod pipeline;
+pub mod remind;
 pub mod sensitive;
 pub mod settings;
 pub mod store;
 pub mod text;
+pub mod transform;
 pub mod types;
 pub mod urlclean;
 

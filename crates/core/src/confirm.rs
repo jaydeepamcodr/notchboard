@@ -44,6 +44,7 @@ pub fn for_item(c: &Classified, s: &Settings, source_name: Option<&str>, source_
             let label = if n > 1 { format!("Code copied · {n} lines") } else { "Code copied".to_string() };
             (label, Some(text::preview(first, PREVIEW_LEN)))
         }
+        Kind::Reply => ("Reply saved".to_string(), None),
         Kind::Note => ("Note saved".to_string(), c.text.as_deref().map(|t| text::preview(t, PREVIEW_LEN))),
         Kind::Task => ("Task saved".to_string(), c.text.as_deref().map(|t| text::preview(t, PREVIEW_LEN))),
     };

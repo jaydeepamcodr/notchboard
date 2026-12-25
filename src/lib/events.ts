@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as bus from "./bus";
 import { isTauri } from "./tauri";
-import type { ConfirmPayload, Geometry, LicenseStatus, OpenVia, Settings, UpdateInfo } from "./types";
+import type { ConfirmPayload, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings, UpdateInfo } from "./types";
 
 function sub<T>(name: string, cb: (p: T) => void): Promise<UnlistenFn> {
   if (!isTauri) return Promise.resolve(bus.on(name, (p) => cb(p as T)));
@@ -15,6 +15,9 @@ export const onItemsChanged = (cb: () => void) => sub("items:changed", cb);
 export const onCollectionsChanged = (cb: () => void) => sub("collections:changed", cb);
 export const onShelfOpen = (cb: (p: { via: OpenVia }) => void) => sub("shelf:open", cb);
 export const onShelfClose = (cb: () => void) => sub("shelf:close", cb);
+export const onReminder = (cb: (r: Reminder | null) => void) => sub("reminder:changed", cb);
+export const onQueue = (cb: (q: QueueState) => void) => sub("queue:changed", cb);
+export const onDropHover = (cb: (over: boolean) => void) => sub("drop:hover", cb);
 export const onFullscreen = (cb: (hidden: boolean) => void) => sub("fullscreen:changed", cb);
 export const onLicense = (cb: (s: LicenseStatus) => void) => sub("license:changed", cb);
 export const onSettingsTab = (cb: (tab: string) => void) => sub("settings:tab", cb);

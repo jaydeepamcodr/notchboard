@@ -94,6 +94,7 @@ pub struct NewItem {
     pub tags: Vec<String>,
     pub pinned: bool,
     pub collection_id: Option<String>,
+    pub remind_at: Option<i64>,
     /// Content hash used for duplicate detection; see [`hash_content`].
     pub hash: String,
 }
@@ -150,6 +151,8 @@ pub struct Item {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<i64>,
 }
 
 /// Everything needed to put an item back on the clipboard or drag it.
@@ -209,6 +212,8 @@ struct BackupItem {
     done: bool,
     tags: Vec<String>,
     collection: Option<String>,
+    #[serde(default)]
+    remind_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -248,11 +253,12 @@ struct RawRow {
     tags_json: Option<String>,
     collection_id: Option<String>,
     enc: bool,
+    remind_at: Option<i64>,
 }
 
 const COLUMNS: &str = "id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json, meta_json, \
     source_bundle, source_name, created_at, last_used_at, use_count, pinned, sensitive, expires_at, done, tags_json, \
-    collection_id, enc";
+    collection_id, enc, remind_at";
 
 fn raw_row(r: &Row) -> rusqlite::Result<RawRow> {
     Ok(RawRow {
@@ -278,6 +284,7 @@ fn raw_row(r: &Row) -> rusqlite::Result<RawRow> {
         tags_json: r.get(19)?,
         collection_id: r.get(20)?,
         enc: r.get(21)?,
+        remind_at: r.get(22)?,
     })
 }
 
@@ -291,6 +298,7 @@ fn kind_str(k: Kind) -> &'static str {
         Kind::Code => "code",
         Kind::Note => "note",
         Kind::Task => "task",
+        Kind::Reply => "reply",
     }
 }
 
@@ -378,6 +386,9 @@ impl Store {
                 COMMIT;",
             )?;
         }
+        if version < 2 {
+            self.conn.execute_batch("BEGIN; ALTER TABLE items ADD COLUMN remind_at INTEGER; PRAGMA user_version = 2; COMMIT;")?;
+        }
         Ok(())
     }
 
@@ -424,12 +435,12 @@ impl Store {
 
     pub fn insert(&self, n: NewItem, dedupe: bool, now: i64) -> Result<Inserted> {
         let kind = n.kind.ok_or_else(|| StoreError::Other("item kind missing".into()))?;
-        let is_capture = matches!(kind, Kind::Note | Kind::Task);
+        let is_capture = matches!(kind, Kind::Note | Kind::Task | Kind::Reply);
         if dedupe && !is_capture {
             let existing: Option<String> = self
                 .conn
                 .query_row(
-                    "SELECT id FROM items WHERE hash = ?1 AND kind NOT IN ('note','task') LIMIT 1",
+                    "SELECT id FROM items WHERE hash = ?1 AND kind NOT IN ('note','task','reply') LIMIT 1",
                     params![n.hash],
                     |r| r.get(0),
                 )
@@ -477,8 +488,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO items (id, kind, text, text_path, rtf_path, html_path, image_path, thumb_path, files_json,
              meta_json, source_bundle, source_name, created_at, last_used_at, use_count, pinned, pin_order, sensitive,
-             expires_at, done, tags_json, collection_id, enc, hash)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,0,?14,?15,?16,?17,0,?18,?19,?20,?21)",
+             expires_at, done, tags_json, collection_id, enc, hash, remind_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,0,?14,?15,?16,?17,0,?18,?19,?20,?21,?22)",
             params![
                 id,
                 kind_str(kind),
@@ -500,7 +511,8 @@ impl Store {
                 serde_json::to_string(&n.tags)?,
                 n.collection_id,
                 enc,
-                n.hash
+                n.hash,
+                n.remind_at
             ],
         )?;
         Ok(Inserted { id, duplicate: false })
@@ -562,6 +574,7 @@ impl Store {
             done: r.done,
             tags: r.tags_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(),
             collection_id: r.collection_id.clone(),
+            remind_at: r.remind_at,
         }
     }
 
@@ -575,7 +588,8 @@ impl Store {
             "color" | "colors" => " AND kind = 'color'",
             "notes" | "note" => " AND kind IN ('note','task')",
             "pinned" => " AND pinned = 1",
-            _ => "",
+            "replies" => " AND kind = 'reply'",
+            _ => " AND kind != 'reply'",
         }
     }
 
@@ -668,7 +682,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id FROM items WHERE kind NOT IN ('note','task') AND (expires_at IS NULL OR expires_at > ?1)
+                "SELECT id FROM items WHERE kind NOT IN ('note','task','reply') AND (expires_at IS NULL OR expires_at > ?1)
                  ORDER BY last_used_at DESC LIMIT 1",
                 params![now],
                 |r| r.get(0),
@@ -736,8 +750,57 @@ impl Store {
     }
 
     pub fn toggle_done(&self, id: &str) -> Result<()> {
-        self.conn.execute("UPDATE items SET done = 1 - done WHERE id = ?1 AND kind = 'task'", params![id])?;
+        self.conn.execute(
+                "UPDATE items SET remind_at = CASE WHEN done = 0 THEN NULL ELSE remind_at END, done = 1 - done
+                 WHERE id = ?1 AND kind = 'task'",
+                params![id],
+            )?;
         Ok(())
+    }
+
+    // ---------- reminders ----------
+
+    pub fn set_reminder(&self, id: &str, at: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE items SET remind_at = ?2 WHERE id = ?1 AND (?2 IS NULL OR kind = 'task')", params![id, at])?;
+        Ok(())
+    }
+
+    /// The open task whose reminder has been waiting longest, if any is due.
+    pub fn due_reminder(&self, now: i64) -> Result<Option<Item>> {
+        let id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM items WHERE kind = 'task' AND done = 0 AND remind_at <= ?1 ORDER BY remind_at LIMIT 1",
+                params![now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        id.map_or(Ok(None), |id| self.get(&id))
+    }
+
+    /// Open tasks with a reminder, not counting `except`.
+    pub fn count_reminders(&self, except: Option<&str>) -> Result<u32> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM items WHERE kind = 'task' AND done = 0 AND remind_at IS NOT NULL AND id IS NOT ?1",
+            params![except],
+            |r| r.get(0),
+        )?)
+    }
+
+    // ---------- saved replies ----------
+
+    pub fn count_replies(&self) -> Result<u32> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM items WHERE kind = 'reply'", [], |r| r.get(0))?)
+    }
+
+    /// Change a saved reply. Returns false when it no longer exists.
+    pub fn update_reply(&self, id: &str, name: Option<&str>, text: &str) -> Result<bool> {
+        let meta = Meta { title: name.map(str::to_string), ..Default::default() };
+        let n = self.conn.execute(
+            "UPDATE items SET text = ?2, text_path = NULL, meta_json = ?3, enc = ?4, hash = ?5 WHERE id = ?1 AND kind = 'reply'",
+            params![id, self.seal_text(text), serde_json::to_string(&meta)?, self.cipher.is_some(), hash_content(Kind::Reply, Some(text), &[], None)],
+        )?;
+        Ok(n > 0)
     }
 
     /// Rewrite a saved note or task. Returns false when it no longer exists.
@@ -756,7 +819,8 @@ impl Store {
         };
         let n = self.conn.execute(
             "UPDATE items SET kind = ?2, text = ?3, text_path = ?4, meta_json = ?5, tags_json = ?6, hash = ?7, enc = ?8,
-             last_used_at = ?9, done = CASE WHEN ?2 = 'task' THEN done ELSE 0 END
+             last_used_at = ?9, done = CASE WHEN ?2 = 'task' THEN done ELSE 0 END,
+             remind_at = CASE WHEN ?2 = 'task' THEN remind_at END
              WHERE id = ?1 AND kind IN ('note','task')",
             params![
                 id,
@@ -801,14 +865,14 @@ impl Store {
         if retention_days > 0 {
             let cutoff = now - retention_days as i64 * 24 * 60 * 60 * 1000;
             removed += self.conn.execute(
-                "DELETE FROM items WHERE pinned = 0 AND kind NOT IN ('note','task') AND last_used_at < ?1",
+                "DELETE FROM items WHERE pinned = 0 AND kind NOT IN ('note','task','reply') AND last_used_at < ?1",
                 params![cutoff],
             )?;
         }
         if max_items > 0 {
             removed += self.conn.execute(
                 "DELETE FROM items WHERE id IN (
-                    SELECT id FROM items WHERE pinned = 0 AND kind NOT IN ('note','task')
+                    SELECT id FROM items WHERE pinned = 0 AND kind NOT IN ('note','task','reply')
                     ORDER BY last_used_at DESC LIMIT -1 OFFSET ?1)",
                 params![max_items],
             )?;
@@ -836,11 +900,12 @@ impl Store {
         Ok(())
     }
 
+    /// Saved replies are not history, so they always stay.
     pub fn clear(&self, keep_pinned: bool) -> Result<usize> {
         let n = if keep_pinned {
-            self.conn.execute("DELETE FROM items WHERE pinned = 0", [])?
+            self.conn.execute("DELETE FROM items WHERE pinned = 0 AND kind != 'reply'", [])?
         } else {
-            self.conn.execute("DELETE FROM items", [])?
+            self.conn.execute("DELETE FROM items WHERE kind != 'reply'", [])?
         };
         self.sweep_orphans()?;
         Ok(n)
@@ -966,6 +1031,7 @@ impl Store {
                     done: r.done,
                     tags: r.tags_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(),
                     collection: r.collection_id.as_ref().and_then(|c| names.get(c).cloned()),
+                    remind_at: r.remind_at,
                 }
             })
             .collect();
@@ -996,6 +1062,7 @@ impl Store {
                     tags: it.tags,
                     pinned: it.pinned,
                     collection_id,
+                    remind_at: it.remind_at.filter(|t| *t > now && !it.done),
                     hash,
                     ..Default::default()
                 },
@@ -1053,6 +1120,65 @@ mod tests {
         let items = s.list(&all(), 10).unwrap();
         assert_eq!(items.iter().map(|i| i.preview.as_str()).collect::<Vec<_>>(), ["two", "one"]);
         assert_eq!(items[0].source_name.as_deref(), Some("Safari"));
+    }
+
+    fn task(t: &str, at: Option<i64>) -> NewItem {
+        NewItem { kind: Some(Kind::Task), text: Some(t.into()), remind_at: at, hash: "x".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn reminders_come_due_in_order() {
+        let (s, _t) = store();
+        let a = s.insert(task("a", Some(200)), true, 1).unwrap().id;
+        let b = s.insert(task("b", Some(100)), true, 2).unwrap().id;
+        s.insert(task("c", None), true, 3).unwrap();
+        assert_eq!(s.count_reminders(None).unwrap(), 2);
+        assert_eq!(s.count_reminders(Some(&a)).unwrap(), 1);
+        assert!(s.due_reminder(99).unwrap().is_none());
+        assert_eq!(s.due_reminder(500).unwrap().unwrap().id, b);
+        s.toggle_done(&b).unwrap();
+        assert_eq!(s.get(&b).unwrap().unwrap().remind_at, None);
+        assert_eq!(s.due_reminder(500).unwrap().unwrap().id, a);
+        s.set_reminder(&a, Some(900)).unwrap();
+        assert!(s.due_reminder(500).unwrap().is_none());
+        s.update_note(&a, Kind::Note, "a", &[], 5).unwrap();
+        assert_eq!(s.count_reminders(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn replies_stay_out_of_history() {
+        let (s, _t) = store();
+        let reply = NewItem {
+            kind: Some(Kind::Reply),
+            text: Some("42 Hill Road".into()),
+            meta: Meta { title: Some("Address".into()), ..Default::default() },
+            hash: "r".into(),
+            ..Default::default()
+        };
+        let id = s.insert(reply, true, 1).unwrap().id;
+        s.insert(text_item("one"), true, 2).unwrap();
+        assert_eq!(s.list(&all(), 10).unwrap().len(), 1);
+        s.cleanup(1_000_000_000_000, 1, 1).unwrap();
+        s.clear(false).unwrap();
+        let q = ListQuery { filter: "replies".into(), ..Default::default() };
+        let list = s.list(&q, 10).unwrap();
+        assert_eq!((list.len(), list[0].meta.title.as_deref()), (1, Some("Address")));
+        assert!(s.update_reply(&id, Some("Home"), "43 Hill Road").unwrap());
+        assert_eq!(s.get(&id).unwrap().unwrap().snippet, "43 Hill Road");
+        assert_eq!(s.count_replies().unwrap(), 1);
+        assert!(s.latest_id(10).unwrap().is_none());
+    }
+
+    #[test]
+    fn old_database_is_upgraded() {
+        let (s, t) = store();
+        let id = s.insert(text_item("kept"), true, 1).unwrap().id;
+        s.conn.execute_batch("ALTER TABLE items DROP COLUMN remind_at; PRAGMA user_version = 1;").unwrap();
+        drop(s);
+        let s = Store::open(&t.0).unwrap();
+        assert_eq!(s.get(&id).unwrap().unwrap().snippet, "kept");
+        s.insert(task("new", Some(5)), true, 2).unwrap();
+        assert_eq!(s.count_reminders(None).unwrap(), 1);
     }
 
     #[test]

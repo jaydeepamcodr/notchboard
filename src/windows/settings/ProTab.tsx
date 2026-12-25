@@ -6,6 +6,8 @@ import { Button, Row, Section } from "./controls";
 
 const FEATURES = [
   "Unlimited history and search",
+  "Copy text from images, paste in order, text fixes",
+  "Unlimited reminders and saved replies",
   "Collections, ⌘1–9 paste and plain-text paste",
   "Send captures to Notes, Reminders, Markdown or Notion",
   "Encrypted history, backups",

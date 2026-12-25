@@ -87,6 +87,12 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
         {pro && h.collections && !off && <Collections />}
       </Section>
 
+      <Section title="Tools">
+        <SwitchRow label="Saved replies" hint={`Keep text you use often and paste it with one click.${pro ? "" : " Free keeps 3."}`} checked={h.replies} disabled={off} onChange={(v) => update((d) => void (d.history.replies = v))} />
+        <SwitchRow label="Copy text from images" hint="Reads the words in a screenshot or photo. Nothing leaves your Mac." pro locked={!pro} checked={h.imageText} disabled={off} onChange={(v) => update((d) => void (d.history.imageText = v))} />
+        <SwitchRow label="Fix Text menu" hint="Right-click a card to change capitals, join lines or tidy JSON." pro locked={!pro} checked={h.textFixes} disabled={off} onChange={(v) => update((d) => void (d.history.textFixes = v))} />
+      </Section>
+
       <Section title="Pasting">
         <SwitchRow
           label="Paste the first nine items with ⌘1–9"
@@ -108,13 +114,15 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
           disabled={off}
           onChange={(v) => update((d) => void (d.history.numberPaste = v))}
         />
+        <SwitchRow label="Paste in order" hint="Copy several things, then paste them one by one. You choose the keys in Shortcuts." pro locked={!pro} checked={h.queue} disabled={off} onChange={(v) => update((d) => void (d.history.queue = v))} />
+        <SwitchRow label="Put my last copy back after pasting a card" hint="Private copies are never put back." checked={h.restoreClipboard} disabled={off} onChange={(v) => update((d) => void (d.history.restoreClipboard = v))} />
         <SwitchRow label="Paste as plain text by default" pro locked={!pro} checked={h.plainTextDefault} disabled={off} onChange={(v) => update((d) => void (d.history.plainTextDefault = v))} />
         <SwitchRow label="Remove tracking from links" hint="Strips utm_*, fbclid, gclid and similar." pro locked={!pro} checked={h.cleanUrls} disabled={off} onChange={(v) => update((d) => void (d.history.cleanUrls = v))} />
         <SwitchRow label="Trim spaces around text" pro locked={!pro} checked={h.trimWhitespace} disabled={off} onChange={(v) => update((d) => void (d.history.trimWhitespace = v))} />
       </Section>
 
       <Section title="Data" note={msg}>
-        <Row label="Clear history">
+        <Row label="Clear history" hint={h.replies ? "Saved replies always stay." : undefined}>
           <Button kind="danger" onClick={() => void clear(true)}>
             Keep pinned
           </Button>

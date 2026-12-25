@@ -1,3 +1,4 @@
+import * as bus from "../../lib/bus";
 import type { ConfirmPayload, Geometry } from "../../lib/types";
 
 /** Browser-only helpers: simulate copies and switch between a notched and a non-notched screen. */
@@ -55,6 +56,18 @@ export default function PreviewControls({ geometry, setGeometry, onConfirm, shel
       ))}
       <button className="rounded-md bg-blue-600 px-2 py-1 text-white" onClick={onToggleShelf}>
         {shelfOpen ? "Close shelf" : "Open shelf"}
+      </button>
+      <button className="rounded-md bg-black/80 px-2 py-1 text-white" onClick={() => bus.emit("reminder:changed", { id: "m7", text: "call bank", at: Date.now() })}>
+        reminder
+      </button>
+      <button
+        className="rounded-md bg-black/80 px-2 py-1 text-white"
+        onClick={() => {
+          bus.emit("drop:hover", true);
+          window.setTimeout(() => bus.emit("drop:hover", false), 3000);
+        }}
+      >
+        drag over
       </button>
       <a className="rounded-md border border-black/30 px-2 py-1 text-black/80" href="#/settings" target="_blank">
         Settings window

@@ -1,12 +1,12 @@
 /** In-memory backend for the browser preview (no Tauri). Mirrors the Rust commands closely enough to test the UI. */
 import * as bus from "./bus";
-import type { Collection, ConfirmPayload, Item, LicenseStatus, ListQuery, Settings } from "./types";
+import type { Collection, ConfirmKind, ConfirmPayload, Item, LicenseStatus, ListQuery, QueueState, Settings } from "./types";
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 2,
   general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, language: "system", appearance: "system", autoCheckUpdates: true },
   notch: {
-    enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, hideInFullscreen: true,
+    enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
     externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "row",
   },
   confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
@@ -14,10 +14,12 @@ export const DEFAULT_SETTINGS: Settings = {
     enabled: true, maxItems: 10, retentionDays: 7, saveImages: true, keepOriginalImages: false, saveFiles: true,
     saveRichText: false, dedupe: true, pinsEnabled: true, collections: true, search: true, numberPaste: false,
     plainTextDefault: false, cleanUrls: false, trimWhitespace: false, fetchLinkTitles: false, closeShelfOnCopy: true,
+    replies: true, imageText: true, queue: true, textFixes: true, restoreClipboard: false,
   },
   capture: {
     enabled: true, inShelf: true, hotkeyEnabled: true, prefixes: true, export: "none",
     markdownPath: "~/Documents/Notchboard.md", notionDatabaseId: "", remindersList: "", copyAfterCapture: false,
+    reminders: true, reminderSound: true,
   },
   privacy: {
     detectSensitive: true, ignorePasswordManagers: true, sensitiveMode: "dont_store", maskedExpirySec: 120,
@@ -26,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
     patterns: { otp: true, card: true, pan: true, aadhaar: true, apiKeys: true, jwt: true, privateKey: true, entropy: false },
     hideFromCapture: true, encryptHistory: false,
   },
-  shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "" },
+  shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "", pasteNext: "Alt+Shift+KeyV" },
   state: { paused: false, onboardingDone: false, lastSeenAt: 0 },
 };
 
@@ -55,11 +57,30 @@ let items: Item[] = [
   mk({ kind: "file", preview: "Invoice-December.pdf", files: [{ path: "/Users/me/Invoice-December.pdf", name: "Invoice-December.pdf", exists: true }], sourceName: "Finder" }, 45),
   mk({ kind: "task", preview: "call bank", snippet: "call bank", pinned: true, tags: ["home"] }, 60),
   mk({ kind: "note", preview: "idea: notch timer", snippet: "idea: notch timer" }, 90),
+  mk({ kind: "reply", preview: "42 Hill Road, Pune 411001", snippet: "42 Hill Road\nPune 411001", meta: { title: "My address" } }, 200),
   mk({ kind: "text", preview: "482913", snippet: "482913", sensitive: true, expiresAt: now + 120_000, sourceName: "Messages" }, 0),
 ];
 let collections: Collection[] = [{ id: "c1", name: "Client", emoji: "💼", sort: 0 }];
 let settings: Settings = structuredClone(DEFAULT_SETTINGS);
+let queue: QueueState = { collecting: false, left: 0, total: 0 };
 let license: LicenseStatus = { valid: false, plan: "free", needsReconnect: false, devOverride: false };
+
+function setQueue(q: QueueState) {
+  queue = q;
+  bus.emit("queue:changed", q);
+}
+
+/** Small stand-in for the Rust parser: "… 5pm" and "… in 10 min". */
+function findTime(text: string): { at: number; text: string } | null {
+  const rel = /\s+in (\d+) min$/i.exec(text);
+  if (rel) return { at: Date.now() + Number(rel[1]) * 60_000, text: text.slice(0, rel.index) };
+  const m = /\s+(?:at )?(\d{1,2})\s*(am|pm)$/i.exec(text);
+  if (!m) return null;
+  const d = new Date();
+  d.setHours((Number(m[1]) % 12) + (m[2].toLowerCase() === "pm" ? 12 : 0), 0, 0, 0);
+  if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
+  return { at: d.getTime(), text: text.slice(0, m.index) };
+}
 
 function changed() {
   bus.emit("items:changed");
@@ -73,7 +94,9 @@ function list(q: ListQuery): Item[] {
   let out = items.filter((i) => !i.expiresAt || i.expiresAt > Date.now());
   if (q.filter === "notes") out = out.filter((i) => i.kind === "note" || i.kind === "task");
   else if (q.filter === "pinned") out = out.filter((i) => i.pinned);
-  else if (q.filter !== "all") out = out.filter((i) => i.kind === q.filter);
+  else if (q.filter === "replies") out = out.filter((i) => i.kind === "reply");
+  else if (q.filter === "all") out = out.filter((i) => i.kind !== "reply");
+  else out = out.filter((i) => i.kind === q.filter);
   if (q.collectionId) out = out.filter((i) => i.collectionId === q.collectionId);
   if (q.query) {
     const n = q.query.toLowerCase();
@@ -115,7 +138,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
         changed();
       }
       if (cmd === "paste_item") throw "no_accessibility";
-      if (settings.confirm.confirmOwnCopies && it) confirm({ kind: it.kind, label: "Copied", preview: it.preview });
+      if (settings.confirm.confirmOwnCopies && it) confirm({ kind: it.kind as ConfirmKind, label: "Copied", preview: it.preview });
       if (settings.history.closeShelfOnCopy) bus.emit("shelf:close");
       return r(null);
     }
@@ -145,21 +168,66 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       const text = String(a.text).trim();
       if (!text) return r(null);
       const task = /^t /i.test(text);
-      const it = mk({ kind: task ? "task" : "note", preview: text.replace(/^[tn] /i, ""), snippet: text.replace(/^[tn] /i, "") }, 0);
+      const plain = text.replace(/^[tn] /i, "");
+      const found = task ? findTime(plain) : null;
+      const body = found?.text ?? plain;
+      const it = mk({ kind: task ? "task" : "note", preview: body, snippet: body, remindAt: found?.at }, 0);
       items = [it, ...items];
       changed();
-      confirm({ kind: it.kind, label: task ? "Task saved" : "Note saved", preview: it.preview });
+      confirm({ kind: it.kind as ConfirmKind, label: found ? "Reminder set" : task ? "Task saved" : "Note saved", preview: it.preview });
       return r(it);
     }
+    case "parse_reminder":
+      return r(findTime(String(a.text)));
+    case "reminder_action":
+      items = items.map((i) =>
+        i.id !== a.id ? i : { ...i, done: a.action === "done" || i.done, remindAt: a.action === "snooze" ? Date.now() + a.minutes * 60_000 : undefined },
+      );
+      changed();
+      bus.emit("reminder:changed", null);
+      return r(null);
+    case "save_reply": {
+      const old = items.find((i) => i.id === a.reply.id);
+      if (!old && !license.valid && items.filter((i) => i.kind === "reply").length >= 3) throw "reply_limit";
+      const fields = { kind: "reply", preview: a.reply.text, snippet: a.reply.text, meta: { title: a.reply.name || undefined } } as const;
+      items = old ? items.map((i) => (i === old ? { ...i, ...fields } : i)) : [mk(fields, 0), ...items];
+      changed();
+      return r(null);
+    }
+    case "copy_image_text":
+      if (!license.valid) throw "pro_required";
+      confirm({ kind: "text", label: "Text copied (12 chars)", preview: "Invoice 2041" });
+      return r(null);
+    case "fix_text": {
+      if (!license.valid) throw "pro_required";
+      const t = items.find((i) => i.id === a.id)?.snippet ?? "";
+      const out = a.fix === "upper" ? t.toUpperCase() : a.fix === "oneLine" ? t.split(/\s+/).join(" ") : t;
+      items = [mk({ kind: "text", preview: out, snippet: out }, 0), ...items];
+      changed();
+      return r(null);
+    }
+    case "queue_get":
+      return r(queue);
+    case "queue_start":
+      if (!license.valid) throw "pro_required";
+      setQueue({ collecting: true, left: 0, total: 0 });
+      return r(null);
+    case "queue_set":
+      if (!license.valid) throw "pro_required";
+      setQueue({ collecting: false, left: a.ids.length, total: a.ids.length });
+      return r(null);
+    case "queue_clear":
+      setQueue({ collecting: false, left: 0, total: 0 });
+      return r(null);
     case "save_note": {
       const n = a.note;
       const kind = n.task ? "task" : "note";
-      const fields = { kind, preview: n.text, snippet: n.text, tags: n.tags, pinned: n.pinned, lastUsedAt: Date.now() } as const;
+      const fields = { kind, preview: n.text, snippet: n.text, tags: n.tags, pinned: n.pinned, remindAt: n.remindAt, lastUsedAt: Date.now() } as const;
       const old = items.find((i) => i.id === n.id);
       const it: Item = old ? { ...old, ...fields, done: n.task && old.done } : { ...mk(fields, 0), done: !!n.done };
       items = old ? items.map((i) => (i.id === it.id ? it : i)) : [it, ...items];
       changed();
-      if (!n.restore) confirm({ kind, label: old ? "Changes saved" : n.task ? "Task saved" : "Note saved", preview: it.preview });
+      if (!n.restore) confirm({ kind, label: old ? "Changes saved" : n.remindAt ? "Reminder set" : n.task ? "Task saved" : "Note saved", preview: it.preview });
       return r(it);
     }
     case "clear_history":
