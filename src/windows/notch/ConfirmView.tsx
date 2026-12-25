@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import type { ConfirmPayload, Settings } from "../../lib/types";
-import { CheckCircle, Lock, Note, Warning } from "../../components/icons";
+import { accentStyle, Stitch } from "../../components/brand";
+import { Lock, Warning } from "../../components/icons";
 
 interface Props {
   payload: ConfirmPayload;
@@ -17,25 +18,21 @@ export default function ConfirmView({ payload, top, height, settings }: Props) {
 
   return (
     <motion.div
-      className="absolute inset-x-0 flex items-center gap-2 px-4 text-[13px] leading-none"
-      style={{ top, height }}
-      initial={{ opacity: 0, y: -4 }}
+      className="on-dark absolute inset-x-0 flex items-center gap-2.5 px-5 pb-1 text-[13px]"
+      style={{ top, height, ...accentStyle(settings.notch.accentColor) }}
+      initial={{ opacity: 0, y: -10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
+      transition={{ duration: 0.18 }}
     >
-      <motion.span
-        className="flex shrink-0"
-        initial={{ scale: 0.4 }}
-        animate={{ scale: 1 }}
-        transition={{ type: "spring", stiffness: 600, damping: 18, delay: 0.05 }}
-      >
-        <KindIcon payload={payload} />
-      </motion.span>
+      <Mark payload={payload} />
       <span className="shrink-0 font-semibold whitespace-nowrap">{label}</span>
-      {settings.confirm.showPreview && preview && <span className="min-w-0 truncate leading-normal text-white/60">{preview}</span>}
+      {settings.confirm.showPreview && preview && <span className="min-w-0 truncate text-white/60">{preview}</span>}
       {settings.confirm.showSourceIcon && payload.sourceName && (
-        <span className="ml-auto shrink-0 pl-2 text-[11px] text-white/50">{payload.sourceName}</span>
+        <span className="ml-auto shrink-0 pl-2 text-[11px] text-white/55">{payload.sourceName}</span>
+      )}
+      {payload.kind !== "warning" && payload.kind !== "cleared" && (
+        <Stitch className="absolute inset-x-5 bottom-[5px] text-[var(--accent)]" sew={!payload.clearsIn} unpick={payload.clearsIn} />
       )}
     </motion.div>
   );
@@ -53,23 +50,23 @@ function useCountdown(seconds?: number): number | null {
   return left;
 }
 
-function KindIcon({ payload }: { payload: ConfirmPayload }) {
-  switch (payload.kind) {
-    case "color":
-      return payload.hex ? (
-        <span className="size-[18px] shrink-0 rounded-[5px] ring-1 ring-white/30" style={{ background: payload.hex }} />
-      ) : (
-        <CheckCircle className="size-[18px] shrink-0 text-green-400" />
-      );
-    case "sensitive":
-      return <Lock className="size-[18px] shrink-0 text-amber-400" />;
-    case "warning":
-      return <Warning className="size-[18px] shrink-0 text-amber-400" />;
-    case "note":
-      return <Note className="size-[18px] shrink-0 text-amber-300" />;
-    case "cleared":
-      return <CheckCircle className="size-[18px] shrink-0 text-white/50" />;
-    default:
-      return <CheckCircle className="size-[18px] shrink-0 text-green-400" />;
+function Mark({ payload }: { payload: ConfirmPayload }) {
+  if (payload.kind === "sensitive") return <Lock className="size-4 shrink-0 text-[var(--accent)]" />;
+  if (payload.kind === "warning") return <Warning className="size-4 shrink-0 text-alert" />;
+  if (payload.kind === "color" && payload.hex) {
+    return (
+      <motion.span
+        className="size-[18px] shrink-0 rounded-[5px] ring-1 ring-white/25"
+        style={{ background: payload.hex }}
+        initial={{ y: -16, rotate: -20 }}
+        animate={{ y: 0, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 420, damping: 17 }}
+      />
+    );
   }
+  return (
+    <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-[var(--accent)]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <motion.path d="m2.5 8.6 3.6 3.6 7.4-8" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.28, ease: "easeOut", delay: 0.06 }} />
+    </svg>
+  );
 }

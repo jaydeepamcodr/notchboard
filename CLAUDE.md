@@ -61,6 +61,9 @@ Everything important from it is in this file; the code is the source of truth wh
 - **Keychain via `security-framework`** (keyring v4 changed its design and was dropped).
 - **Licensing: LemonSqueezy licence API** (activate / validate / deactivate), 30-day offline grace,
   revalidate every 7 days. Licence record stored in the Keychain (account `license`).
+- **Brand: denim + topstitching** ("your notch becomes a pocket"). Marigold `#FFB224` leads on dark, indigo `#33418F` on light,
+  denim `#262F66` for panels and code cards; tokens in `globals.css`. Logo = patch pocket with a notch cut out. The stitched line
+  is the one signature detail (copy confirmation, active filter, Pro panel): don't add it everywhere.
 - **History DB: SQLite (rusqlite, bundled)**; images stored as files; optional AES-256-GCM encryption with the key
   in the Keychain (account `history-key`).
 - Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
@@ -235,13 +238,13 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   `lib/events.ts` (typed listeners), `lib/bus.ts` (in-page event bus for the mock + settings tab jumps),
   `lib/mock.ts` (in-memory backend + `DEFAULT_SETTINGS`, used by browser preview and Shortcuts "Reset"),
   `lib/hooks.ts` (`useSettings`, `useLicense`, `useTick`), `lib/format.ts` (ages, bytes, shortcut labels, accelerator from key event),
-  `lib/tauri.ts` (`isTauri`), `lib/appearance.ts` (light/dark: sets the `dark` class on `<html>`; shelf colours are the variables in `globals.css`). `components/icons.tsx`. `styles/globals.css` (Tailwind 4, dark-mode variant = system).
+  `lib/tauri.ts` (`isTauri`), `lib/appearance.ts` (light/dark: sets the `dark` class on `<html>`; shelf colours are the variables in `globals.css`). `components/icons.tsx`, `components/brand.tsx` (Logo, Stitch, accent helpers). `styles/globals.css` (Tailwind 4, dark-mode variant = system).
 - `windows/notch/NotchApp.tsx` — state: settings, licence, geometry, confirmation, shelf (via/count), fullscreen, badge.
   `NotchShape.tsx` — the animated black shape (idle = notch size, confirm = 360×(notch+36), shelf = 600×(notch+280)), themes,
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
   virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `kinds.ts` — label, colour and icon per kind. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -284,7 +287,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | Section | Settings (default) |
 |---|---|
 | general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
-| notch | enabled (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#0A84FF", Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
+| notch | enabled (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true) |
 | capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown" \| "notion", Pro), markdownPath ("~/Documents/Notchboard.md"), notionDatabaseId, remindersList, copyAfterCapture (false) |
@@ -303,7 +306,7 @@ Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space captu
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
 setting; numbers show while ⌘ is held) · Space preview · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
-Mouse: click copy, ⌘-click paste, ⌥-click plain, right-click menu, drag out.
+Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitch several cards into one copy, right-click menu, drag out.
 
 ---
 

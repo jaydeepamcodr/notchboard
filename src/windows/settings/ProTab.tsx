@@ -34,7 +34,7 @@ export default function ProTab({ license }: { license: LicenseStatus | null }) {
   const pro = license?.valid ?? false;
   return (
     <>
-      <div className="mb-5 rounded-2xl bg-[linear-gradient(#000,#1c1c20)] p-5 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.15)]">
+      <div className="mb-5 on-dark rounded-xl bg-denim p-6 text-white outline-[1.5px] -outline-offset-[9px] outline-brand/80 outline-dashed">
         <div className="text-[18px] font-bold tracking-tight">{pro ? "Notchboard Pro is active" : "Notchboard Pro"}</div>
         <div className="mt-0.5 text-[12px] text-white/80">
           {pro ? (license?.devOverride ? "Developer override (debug build)." : `Licensed to ${license?.email ?? "you"}.`) : "One payment, yours forever. Free updates for version 1."}
@@ -42,7 +42,7 @@ export default function ProTab({ license }: { license: LicenseStatus | null }) {
         <ul className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 text-[12px]">
           {FEATURES.map((f) => (
             <li key={f} className="flex gap-2">
-              <CheckCircle className="mt-0.5 size-3.5 shrink-0 text-green-400" />
+              <CheckCircle className="mt-0.5 size-3.5 shrink-0 text-brand" />
               {f}
             </li>
           ))}
@@ -72,7 +72,7 @@ export default function ProTab({ license }: { license: LicenseStatus | null }) {
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
-                className="w-72 rounded-md border border-black/10 bg-white px-2 py-1 font-mono text-[12px] outline-none focus:ring-2 focus:ring-[#0A84FF]/40 dark:border-white/10 dark:bg-white/10"
+                className="w-72 rounded-md border border-black/10 bg-white px-2 py-1 font-mono text-[12px] outline-none focus:ring-2 focus:ring-brand/40 dark:border-white/10 dark:bg-white/10"
               />
               <Button kind="primary" disabled={busy || !key.trim()} onClick={() => void run(() => api.licenseActivate(key))}>
                 {busy ? "Checking…" : "Activate"}

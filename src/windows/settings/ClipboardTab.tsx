@@ -94,7 +94,7 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
             perms && !perms.accessibility ? (
               <span>
                 Needs Accessibility permission.{" "}
-                <button className="text-[#0A84FF] hover:underline" onClick={() => void api.requestAccessibility()}>
+                <button className="text-brand hover:underline" onClick={() => void api.requestAccessibility()}>
                   Allow…
                 </button>
               </span>

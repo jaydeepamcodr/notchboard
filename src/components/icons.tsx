@@ -142,11 +142,21 @@ export const Pointer = (p: P) => (
   </svg>
 );
 
-/** White glyph on a coloured rounded tile, like macOS System Settings. */
-export function IconTile({ icon: Icon, color, className = "size-5 rounded-[5px]" }: { icon: (p: P) => React.ReactNode; color: string; className?: string }) {
-  return (
-    <span className={`flex shrink-0 items-center justify-center text-white ${className}`} style={{ background: color }}>
-      <Icon className="size-[62%]" />
-    </span>
-  );
-}
+export const Sliders = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M2 4.75h6.5M12.5 4.75H14M2 11.25h1.5M7.5 11.25H14" />
+    <circle cx="10.5" cy="4.75" r="1.9" />
+    <circle cx="5.5" cy="11.25" r="1.9" />
+  </svg>
+);
+export const LockLine = (p: P) => (
+  <svg {...line(p)}>
+    <rect x="3" y="7" width="10" height="7" rx="1.75" />
+    <path d="M5.25 7V4.75a2.75 2.75 0 0 1 5.5 0V7" />
+  </svg>
+);
+export const StarLine = (p: P) => (
+  <svg {...line(p)}>
+    <path d="m8 2 1.8 3.75 4.1.55-3 2.85.75 4.05L8 11.25 4.35 13.2l.75-4.05-3-2.85 4.1-.55L8 2Z" />
+  </svg>
+);

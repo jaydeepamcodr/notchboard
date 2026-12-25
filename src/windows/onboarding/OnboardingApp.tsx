@@ -4,8 +4,8 @@ import * as api from "../../lib/api";
 import { useAppearance } from "../../lib/appearance";
 import { useSettings } from "../../lib/hooks";
 import type { Permissions } from "../../lib/types";
-import { CheckCircle, Clipboard, IconTile, Lock, Pencil, Pointer } from "../../components/icons";
-import { KINDS } from "../notch/kinds";
+import { Logo, Stitch } from "../../components/brand";
+import { Clipboard, LockLine, Pencil, Pointer, TaskCheck } from "../../components/icons";
 import { Toggle } from "../settings/controls";
 
 const SAMPLE = "Hello from Notchboard 👋";
@@ -35,7 +35,7 @@ export default function OnboardingApp() {
       </p>
       <div className="rounded-lg bg-black/[0.05] px-4 py-2 font-mono text-[13px] select-text dark:bg-white/10">{SAMPLE}</div>
       <button
-        className="rounded-lg bg-[#0A84FF] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[#0077ed]"
+        className="rounded-lg bg-brand px-4 py-1.5 text-[13px] font-semibold text-on-brand hover:brightness-110"
         onClick={() => {
           void api.copyText(SAMPLE);
           setTried(true);
@@ -77,15 +77,15 @@ export default function OnboardingApp() {
       <h2 className="text-center text-[20px] font-semibold">Choose what you want</h2>
       {(
         [
-          ["confirm", "Copy confirmation", "A quick ✓ in the notch every time you copy.", CheckCircle, "#30A14E"],
-          ["history", "Clipboard history", "Your recent copies in the notch, ready to drag or paste.", Clipboard, "#0A84FF"],
-          ["capture", "Quick capture", "Type notes and tasks straight into the notch.", Pencil, "#F09A00"],
-          ["sensitive", "Sensitive protection", "Passwords, codes and keys are hidden and cleared.", Lock, "#5E5CE6"],
-          ["hover", "Open on hover", "Rest the pointer on the notch to open the shelf.", Pointer, "#8E8E93"],
+          ["confirm", "Copy confirmation", "A quick ✓ in the notch every time you copy.", TaskCheck],
+          ["history", "Clipboard history", "Your recent copies in the notch, ready to drag or paste.", Clipboard],
+          ["capture", "Quick capture", "Type notes and tasks straight into the notch.", Pencil],
+          ["sensitive", "Sensitive protection", "Passwords, codes and keys are hidden and cleared.", LockLine],
+          ["hover", "Open on hover", "Rest the pointer on the notch to open the shelf.", Pointer],
         ] as const
-      ).map(([k, title, text, icon, color]) => (
+      ).map(([k, title, text, Icon]) => (
         <div key={k} className="flex items-center gap-3 rounded-lg bg-black/[0.04] px-3 py-2 dark:bg-white/[0.06]">
-          <IconTile icon={icon} color={color} className="size-7 rounded-[7px]" />
+          <Icon className="size-[18px] text-brand" />
           <div className="flex-1">
             <div className="text-[13px] font-medium">{title}</div>
             <div className="text-[11px] text-black/60 dark:text-white/60">{text}</div>
@@ -98,7 +98,7 @@ export default function OnboardingApp() {
 
   const last = step === steps.length - 1;
   return (
-    <div className="flex h-full flex-col px-10 pt-8 pb-6 text-[#1d1d1f] dark:text-white/90">
+    <div className="relative flex h-full flex-col px-10 pt-8 pb-6 text-[#1d1d1f] dark:text-white/90">
       <div className="flex min-h-0 flex-1 items-center justify-center">
         <motion.div key={step} className="w-full" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.2 }}>
           {steps[step]}
@@ -107,7 +107,7 @@ export default function OnboardingApp() {
       <div className="flex items-center gap-3 pt-4">
         <div className="flex gap-1.5">
           {steps.map((_, i) => (
-            <span key={i} className={`h-1.5 rounded-full transition-all ${i === step ? "w-4 bg-[#0A84FF]" : "w-1.5 bg-black/15 dark:bg-white/20"}`} />
+            <span key={i} className={`h-1.5 rounded-full transition-all ${i === step ? "w-4 bg-brand" : "w-1.5 bg-black/15 dark:bg-white/20"}`} />
           ))}
         </div>
         <div className="ml-auto flex gap-2">
@@ -117,7 +117,7 @@ export default function OnboardingApp() {
             </button>
           )}
           <button
-            className="rounded-lg bg-[#0A84FF] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[#0077ed]"
+            className="rounded-lg bg-brand px-4 py-1.5 text-[13px] font-semibold text-on-brand hover:brightness-110"
             onClick={() => (last ? void api.finishOnboarding(choices) : setStep(step + 1))}
           >
             {last ? "Done" : step === 2 ? "Continue" : "Next"}
@@ -128,43 +128,48 @@ export default function OnboardingApp() {
   );
 }
 
+const DEMO = [
+  { bg: "#1d1f2a", color: "#f3f3f8", text: "github.com" },
+  { bg: "#ff5733", color: "#fff", text: "#FF5733" },
+  { bg: "#ffc54d", color: "#2a1d00", text: "Call the bank" },
+  { bg: "#f3f3f8", color: "#12131c", text: "482 913" },
+];
+const LOOP = { duration: 5, repeat: Infinity, repeatDelay: 0.5 };
+
 function Welcome() {
   return (
-    <div className="flex flex-col items-center gap-5 text-center">
-      <div className="on-dark relative h-[190px] w-[400px] overflow-hidden rounded-t-[18px] border-[6px] border-b-0 border-black bg-[linear-gradient(160deg,#0b3a6f,#2f7fc4_45%,#f3a77a)]">
-        <div className="h-[18px] bg-black/20" />
+    <div>
+      <div className="on-dark absolute inset-x-0 top-0 h-[250px] overflow-hidden bg-denim">
         <motion.div
           className="absolute top-0 left-1/2 -translate-x-1/2 overflow-hidden bg-black"
-          initial={{ width: 90, height: 18, borderBottomLeftRadius: 7, borderBottomRightRadius: 7 }}
-          animate={{ width: [90, 90, 290, 290, 90], height: [18, 18, 106, 106, 18], borderBottomLeftRadius: [7, 7, 18, 18, 7], borderBottomRightRadius: [7, 7, 18, 18, 7] }}
-          transition={{ duration: 4.2, times: [0, 0.12, 0.24, 0.86, 1], repeat: Infinity, repeatDelay: 0.6 }}
+          initial={{ width: 130, height: 24, borderBottomLeftRadius: 9, borderBottomRightRadius: 9 }}
+          animate={{ width: [130, 130, 440, 440, 130], height: [24, 24, 164, 164, 24], borderBottomLeftRadius: [9, 9, 24, 24, 9], borderBottomRightRadius: [9, 9, 24, 24, 9] }}
+          transition={{ ...LOOP, times: [0, 0.08, 0.17, 0.9, 1], ease: "easeInOut" }}
         >
-          <motion.div
-            className="absolute bottom-3 left-1/2 flex w-[266px] -translate-x-1/2 gap-2"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: [0, 0, 1, 1, 0] }}
-            transition={{ duration: 4.2, times: [0, 0.2, 0.28, 0.82, 0.88], repeat: Infinity, repeatDelay: 0.6 }}
-          >
-            {(["link", "image", "note", "code"] as const).map((k) => {
-              const { icon: Icon, color, label } = KINDS[k];
-              return (
-                <span
-                  key={k}
-                  className="flex h-[66px] flex-1 flex-col items-start justify-between rounded-lg p-2 text-[10px] font-medium text-white/80"
-                  style={{ background: `color-mix(in srgb, ${color} 20%, #17171a)` }}
-                >
-                  <Icon className="size-4" style={{ color }} />
-                  {label}
-                </span>
-              );
-            })}
-          </motion.div>
+          <div className="absolute bottom-5 left-1/2 flex w-[404px] -translate-x-1/2 gap-2.5">
+            {DEMO.map((c, i) => (
+              <motion.span
+                key={c.text}
+                className="flex h-[104px] flex-1 items-start rounded-[10px] p-2.5 text-[14px] leading-[18px] font-semibold tracking-tight wrap-anywhere"
+                style={{ background: c.bg, color: c.color }}
+                initial={{ opacity: 0, y: -30 }}
+                animate={{ opacity: [0, 0, 1, 1, 0], y: [-30, -30, 0, 0, -30], rotate: [-4, -4, 0, 0, 0] }}
+                transition={{ ...LOOP, times: [0, 0.15 + i * 0.025, 0.21 + i * 0.025, 0.87, 0.92] }}
+              >
+                {c.text}
+              </motion.span>
+            ))}
+          </div>
         </motion.div>
+        <Stitch className="absolute inset-x-0 bottom-2.5 text-brand" sew />
       </div>
-      <h1 className="text-[28px] font-bold tracking-tight">Your notch is now a pocket.</h1>
-      <p className="max-w-[420px] text-[13px] text-black/60 dark:text-white/60">
-        Everything you copy shows up in the notch. Hover to see it, drag it out, or jot down a note. Nothing ever leaves your Mac.
-      </p>
+      <div className="pt-[232px]">
+        <Logo className="mb-3 size-9" />
+        <h1 className="text-[30px] leading-9 font-semibold tracking-tight">Your notch is now a pocket.</h1>
+        <p className="mt-2 max-w-[440px] text-[14px] leading-5 text-black/65 dark:text-white/65">
+          Everything you copy drops into it. Hover to look inside, drag things out, or jot down a note. It all stays on your Mac.
+        </p>
+      </div>
     </div>
   );
 }

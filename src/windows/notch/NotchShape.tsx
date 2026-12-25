@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion, type Transition } from "motion/react";
 import type { Geometry, Settings } from "../../lib/types";
 import { Pause } from "../../components/icons";
+import { onColor } from "../../components/brand";
 import ConfirmView from "./ConfirmView";
 import type { ShelfOpen, Shown } from "./NotchApp";
 import Shelf from "./Shelf";
@@ -30,7 +31,7 @@ function background(s: Settings, notchH: number): string {
   if (s.notch.theme === "glass") return `linear-gradient(#000 ${top}px, rgba(22,22,26,0.86) ${top + 30}px)`;
   if (s.notch.theme === "color")
     return `linear-gradient(#000 ${top}px, color-mix(in srgb, ${s.notch.accentColor} 28%, #0b0b0d) 100%)`;
-  return `linear-gradient(#000 ${top}px, #0a0a0c 100%)`;
+  return `linear-gradient(#000 ${top}px, #0f1017 ${top + 26}px)`;
 }
 
 function lightBackground(s: Settings, top: number): string {
@@ -39,7 +40,7 @@ function lightBackground(s: Settings, top: number): string {
       ? "rgba(240,240,244,0.88)"
       : s.notch.theme === "color"
         ? `color-mix(in srgb, ${s.notch.accentColor} 18%, #f2f2f5)`
-        : "#ebebef";
+        : "#e7e8f0";
   return `linear-gradient(#000 ${top}px, ${sheet} ${top}px)`;
 }
 
@@ -143,7 +144,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
                   <SheetCorner side="right" />
                 </>
               )}
-              <Shelf settings={s} pro={pro} via={shelf.via} openCount={shelf.count} toast={shown} />
+              <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} openCount={shelf.count} toast={shown} />
             </motion.div>
           )}
         </motion.div>
@@ -160,8 +161,8 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
           style={{ left: g.hasNotch ? centre - g.notchW / 2 - 28 : centre - 11, top: g.hasNotch ? 0 : 2, height: g.hasNotch ? g.notchH : 18 }}
         >
           <span
-            className="min-w-[18px] rounded-full px-1.5 text-center text-[10px] leading-4 font-semibold text-white"
-            style={{ background: s.notch.accentColor }}
+            className="min-w-[18px] rounded-full px-1.5 text-center text-[10px] leading-4 font-semibold"
+            style={{ background: s.notch.accentColor, color: onColor(s.notch.accentColor) }}
           >
             {badge > 99 ? "99+" : badge}
           </span>

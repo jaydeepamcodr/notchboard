@@ -44,7 +44,7 @@ export function ProTag({ locked }: { locked?: boolean }) {
       type="button"
       onClick={() => locked && openSettingsTab("pro")}
       className={`rounded px-1 text-[9px] leading-[14px] font-bold tracking-wide ${
-        locked ? "bg-[#0A84FF] text-white hover:brightness-110" : "bg-black/[0.07] text-black/60 dark:bg-white/10 dark:text-white/60"
+        locked ? "bg-brand text-on-brand hover:brightness-110" : "bg-black/[0.07] text-black/60 dark:bg-white/10 dark:text-white/60"
       }`}
       title={locked ? "Unlock with Pro" : "Pro feature"}
     >
@@ -62,7 +62,7 @@ export function Toggle({ checked, onChange, disabled }: { checked: boolean; onCh
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed ${
-        checked ? "bg-[#0A84FF]" : "bg-black/15 dark:bg-white/20"
+        checked ? "bg-brand" : "bg-black/15 dark:bg-white/20"
       }`}
     >
       <span
@@ -101,7 +101,7 @@ export function Select<T extends string | number>({
         const o = options.find((x) => String(x.value) === e.target.value);
         if (o) onChange(o.value);
       }}
-      className="select-chevron appearance-none rounded-md border border-black/10 bg-white py-1 pr-7 pl-2.5 text-[12px] disabled:opacity-50 dark:border-white/10 dark:bg-[#3a3a3c]"
+      className="select-chevron appearance-none rounded-md border border-black/10 bg-white py-1 pr-7 pl-2.5 text-[12px] disabled:opacity-50 dark:border-white/10 dark:bg-[#2b2e3b]"
     >
       {options.map((o) => (
         <option key={String(o.value)} value={String(o.value)} disabled={o.disabled}>
@@ -170,7 +170,7 @@ export function Slider({
           if (local !== null) onChange(local);
           setLocal(null);
         }}
-        className="w-36 accent-[#0A84FF]"
+        className="w-36 accent-brand"
       />
       <span className="w-14 text-right text-[12px] text-black/60 tabular-nums dark:text-white/60">{format(v)}</span>
     </div>
@@ -190,7 +190,7 @@ export function Button({
 }) {
   const cls =
     kind === "primary"
-      ? "bg-[#0A84FF] text-white hover:bg-[#0077ed]"
+      ? "bg-brand text-on-brand hover:brightness-110"
       : kind === "danger"
         ? "bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-400"
         : "bg-black/[0.06] hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15";
@@ -229,7 +229,7 @@ export function TextInput({
         setLocal(null);
       }}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      className={`${width} rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none focus:ring-2 focus:ring-[#0A84FF]/40 disabled:opacity-50 dark:border-white/10 dark:bg-white/10`}
+      className={`${width} rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-50 dark:border-white/10 dark:bg-white/10`}
     />
   );
 }
@@ -257,7 +257,7 @@ export function ShortcutRecorder({ value, onChange, fallback }: { value: string;
           }
         }}
         className={`min-w-[120px] rounded-md border px-2 py-1 text-[12px] ${
-          recording ? "border-[#0A84FF] bg-[#0A84FF]/10 text-[#0A84FF]" : "border-black/10 bg-white dark:border-white/10 dark:bg-white/10"
+          recording ? "border-brand bg-brand/10 text-brand" : "border-black/10 bg-white dark:border-white/10 dark:bg-white/10"
         }`}
       >
         {recording ? "Type shortcut…" : value ? shortcutLabel(value) : "Not set"}

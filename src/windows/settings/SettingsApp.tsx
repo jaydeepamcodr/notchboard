@@ -5,7 +5,8 @@ import * as bus from "../../lib/bus";
 import { onSettingsTab, subscribeAll } from "../../lib/events";
 import { useLicense, useSettings } from "../../lib/hooks";
 import type { Permissions } from "../../lib/types";
-import { Clipboard, Command, Gear, IconTile, Info, Lock, NotchPanel, Pencil, Star } from "../../components/icons";
+import { Logo } from "../../components/brand";
+import { Clipboard, Command, Info, LockLine, NotchPanel, Pencil, Sliders, StarLine } from "../../components/icons";
 import AboutTab from "./AboutTab";
 import CaptureTab from "./CaptureTab";
 import ClipboardTab from "./ClipboardTab";
@@ -16,14 +17,14 @@ import ProTab from "./ProTab";
 import ShortcutsTab from "./ShortcutsTab";
 
 const TABS = [
-  { id: "general", label: "General", icon: Gear, color: "#8E8E93" },
-  { id: "notch", label: "Notch", icon: NotchPanel, color: "#1C1C1E" },
-  { id: "clipboard", label: "Clipboard", icon: Clipboard, color: "#0A84FF" },
-  { id: "capture", label: "Capture", icon: Pencil, color: "#F09A00" },
-  { id: "privacy", label: "Privacy", icon: Lock, color: "#30A14E" },
-  { id: "shortcuts", label: "Shortcuts", icon: Command, color: "#5E5CE6" },
-  { id: "pro", label: "Pro", icon: Star, color: "#E0457B" },
-  { id: "about", label: "About", icon: Info, color: "#8E8E93" },
+  { id: "general", label: "General", icon: Sliders, about: "How Notchboard starts, looks and gives feedback." },
+  { id: "notch", label: "Notch", icon: NotchPanel, about: "How the panel opens and what it looks like." },
+  { id: "clipboard", label: "Clipboard", icon: Clipboard, about: "What goes in your pocket, and for how long." },
+  { id: "capture", label: "Capture", icon: Pencil, about: "Notes and tasks typed straight into the notch." },
+  { id: "privacy", label: "Privacy", icon: LockLine, about: "What is hidden, cleared or never saved." },
+  { id: "shortcuts", label: "Shortcuts", icon: Command, about: "Open, capture and pause from any app." },
+  { id: "pro", label: "Pro", icon: StarLine, about: "Everything Notchboard can do." },
+  { id: "about", label: "About", icon: Info, about: "Version, updates and help." },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -69,15 +70,19 @@ export default function SettingsApp() {
   return (
     <div className="flex h-full text-[#1d1d1f] dark:text-white/90">
       <nav className="flex w-[180px] shrink-0 flex-col gap-0.5 border-r border-black/[0.06] bg-black/[0.03] p-2 pt-4 dark:border-white/[0.06] dark:bg-white/[0.03]">
+        <div className="mb-3 flex items-center gap-2 px-2 text-[14px] font-semibold tracking-tight">
+          <Logo className="size-6" />
+          Notchboard
+        </div>
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
             className={`flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] ${
-              tab === t.id ? "bg-[#0A84FF] text-white" : "hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+              tab === t.id ? "bg-white font-semibold shadow-[0_0_0_0.5px_rgba(28,34,74,0.14),0_1px_2px_rgba(28,34,74,0.08)] dark:bg-white/10 dark:shadow-none" : "hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
             }`}
           >
-            <IconTile icon={t.icon} color={t.color} />
+            <t.icon className={`size-4 shrink-0 ${tab === t.id ? "text-brand" : "opacity-65"}`} />
             {t.label}
             {t.id === "pro" && pro && <span className="ml-auto text-[10px] opacity-70">Active</span>}
           </button>
@@ -92,7 +97,8 @@ export default function SettingsApp() {
         )}
       </nav>
       <main className="min-w-0 flex-1 overflow-y-auto px-7 pt-5 pb-8">
-        <h1 className="mb-4 text-[22px] font-bold tracking-tight">{current.label}</h1>
+        <h1 className="text-[24px] leading-7 font-semibold tracking-tight">{current.label}</h1>
+        <p className="mt-1 mb-6 text-[13px] text-black/60 dark:text-white/60">{current.about}</p>
         {tab === "general" && <GeneralTab {...props} />}
         {tab === "notch" && <NotchTab {...props} />}
         {tab === "clipboard" && <ClipboardTab {...props} perms={perms} />}

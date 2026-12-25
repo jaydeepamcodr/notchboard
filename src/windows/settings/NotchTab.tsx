@@ -1,7 +1,8 @@
+import { BRAND } from "../../components/brand";
 import { Row, Section, Select, Slider, SwitchRow } from "./controls";
 import type { TabProps } from "./types";
 
-const ACCENTS = ["#0A84FF", "#30D158", "#FF9F0A", "#FF375F", "#BF5AF2", "#64D2FF", "#FFD60A"];
+const ACCENTS = [BRAND, "#0A84FF", "#30D158", "#FF375F", "#BF5AF2", "#64D2FF"];
 
 export default function NotchTab({ s, update, pro }: TabProps) {
   const n = s.notch;

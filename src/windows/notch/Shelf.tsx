@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as api from "../../lib/api";
 import { onCollectionsChanged, onItemsChanged, subscribeAll } from "../../lib/events";
+import { colorFormats } from "../../lib/format";
 import { useTick } from "../../lib/hooks";
 import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, Settings } from "../../lib/types";
-import { Gear, Pause, Pencil, Play, Search } from "../../components/icons";
+import { accentStyle, Logo, Stitch } from "../../components/brand";
+import { Gear, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { type MenuAction } from "./ContextMenu";
 import Preview from "./Preview";
@@ -21,12 +24,15 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 const GAP = 8;
 const DIVIDER = 10;
-const RING = 3;
+const RING = 5;
+const DEAL_STEP = 0.035;
 const FADE = 24;
 
 interface Props {
   settings: Settings;
   pro: boolean;
+  /** Height of the black strip beside the notch; 0 on screens without one. */
+  strip: number;
   via: OpenVia;
   openCount: number;
   toast: ConfirmPayload | null;
@@ -37,7 +43,7 @@ interface Notice {
   action?: { label: string; run: () => void };
 }
 
-export default function Shelf({ settings: s, pro, via, openCount, toast }: Props) {
+export default function Shelf({ settings: s, pro, strip, via, openCount, toast }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -54,13 +60,17 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [areaH, setAreaH] = useState(150);
 
+  const [picks, setPicks] = useState<string[]>([]);
+  const [capFocus, setCapFocus] = useState(false);
+  const [opening, setOpening] = useState(true);
+  const animated = !useReducedMotion() && s.notch.animation !== "minimal";
+
   const root = useRef<HTMLDivElement>(null);
   const captureRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
 
-  const accent = s.notch.accentColor;
   const grid = s.notch.layout === "grid";
   const rows = grid ? 2 : 1;
   const cardW = grid ? GRID_W : CARD_W;
@@ -74,6 +84,11 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    const t = window.setTimeout(() => setOpening(false), 600);
+    return () => window.clearTimeout(t);
+  }, [loaded]);
   const canSearch = pro && s.history.search;
   const canCollections = pro && s.history.collections;
   useTick(5000);
@@ -190,6 +205,14 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
     [say],
   );
 
+  const togglePick = useCallback(
+    (item: Item) => {
+      if (item.sensitive || item.kind === "image" || item.kind === "file") return say("Only text, links, code, colours and notes can be stitched together.");
+      setPicks((p) => (p.includes(item.id) ? p.filter((id) => id !== item.id) : [...p, item.id]));
+    },
+    [say],
+  );
+
   const act = useCallback(
     async (item: Item, a: MenuAction) => {
       try {
@@ -199,6 +222,11 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         else if (a === "pastePlain") await api.pasteItem(item.id, true);
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
         else if (a === "preview") setPreview(item);
+        else if (a === "pick") togglePick(item);
+        else if (a === "copyRgb" || a === "copyHsl") {
+          const f = colorFormats(item.meta.hex ?? item.preview);
+          if (f) await api.copyText(a === "copyRgb" ? f.rgb : f.hsl);
+        }
         else if (a === "openLink") await api.openLink(item.id);
         else if (a === "reveal") await api.revealItem(item.id);
         else if (a === "copyPath") {
@@ -210,15 +238,27 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         handleError(e);
       }
     },
-    [handleError, say],
+    [handleError, say, togglePick],
   );
 
+  async function copyPicks() {
+    try {
+      const full = await Promise.all(picks.map((id) => api.getItemFull(id)));
+      await api.copyText(full.map((f) => f?.text ?? "").filter(Boolean).join("\n"));
+      setPicks([]);
+      if (s.history.closeShelfOnCopy) void api.shelfClose(true);
+    } catch (e) {
+      handleError(e);
+    }
+  }
+
   const activate = useCallback(
-    (item: Item, e: { metaKey: boolean; altKey: boolean }) => {
+    (item: Item, e: { metaKey: boolean; altKey: boolean; shiftKey?: boolean }) => {
+      if (e.shiftKey) return togglePick(item);
       if (e.metaKey) void act(item, e.altKey ? "pastePlain" : "paste");
       else void act(item, e.altKey ? "copyPlain" : "copy");
     },
-    [act],
+    [act, togglePick],
   );
 
   async function submitCapture() {
@@ -250,6 +290,7 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
       e.preventDefault();
       if (menu) setMenu(null);
       else if (preview) setPreview(null);
+      else if (picks.length) setPicks([]);
       else if (searchOpen && query) setQuery("");
       else if (searchOpen) {
         setSearchOpen(false);
@@ -305,7 +346,8 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         return grid ? step(selected % 2 === 1 ? -1 : 0) : undefined;
       case "Enter":
         e.preventDefault();
-        if (item) activate(item, e);
+        if (picks.length && !e.shiftKey) void copyPicks();
+        else if (item) activate(item, e);
         return;
       case " ":
         e.preventDefault();
@@ -358,45 +400,58 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
         </button>
       </EmptyState>
     ) : (
-      <EmptyState text={query ? `Nothing matches “${query}”.` : filter === "all" ? "Copy anything — it'll show up here." : "Nothing here yet."} />
+      <EmptyState text={query ? `Nothing matches “${query}”.` : filter === "all" ? "Your pocket is empty. Copy something to fill it." : "Nothing here yet."} />
     );
   }
 
+  const isTask = s.capture.prefixes && /^t /i.test(capture);
+  const controls = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <IconButton
+        title={canSearch ? "Search (⌘F)" : "Search is a Pro feature"}
+        dim={!canSearch}
+        onClick={() => {
+          if (!canSearch) return handleError("pro_required");
+          setSearchOpen((o) => !o);
+          setQuery("");
+          requestAnimationFrame(() => searchRef.current?.focus());
+        }}
+      >
+        <Search className="size-3.5" />
+      </IconButton>
+      <IconButton title={s.state.paused ? "Resume recording" : "Pause recording"} on={s.state.paused} onClick={() => void api.setPaused(!s.state.paused)}>
+        {s.state.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+      </IconButton>
+      <IconButton title="Settings (⌘,)" onClick={() => void api.openSettings()}>
+        <Gear className="size-3.5" />
+      </IconButton>
+    </div>
+  );
+  const unlock = !pro && (
+    <button className="shrink-0 text-[11px] font-semibold text-[var(--accent)] hover:underline" onClick={() => void api.openSettings("pro")}>
+      Unlock Pro
+    </button>
+  );
+  const message = notice ?? (toast ? { text: toast.preview ? `${toast.label}: ${toast.preview}` : toast.label } : null);
+
   return (
-    <div
-      ref={root}
-      tabIndex={-1}
-      className="relative flex h-full flex-col gap-2 px-3.5 pt-2 pb-2 outline-none"
-      style={{ ["--accent" as string]: accent }}
-      onKeyDown={onKeyDown}
-    >
-      {showCapture && (
-        <div className="relative flex shrink-0">
-          <Pencil className="absolute top-[9px] left-3 size-3 text-ink/60" />
-          <textarea
-            ref={captureRef}
-            rows={1}
-            value={capture}
-            onChange={(e) => setCapture(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void submitCapture();
-              }
-            }}
-            placeholder={s.capture.prefixes ? "Type a note…  (t task, #tag, ! pin)" : "Type a note…"}
-            className="h-[30px] max-h-[60px] min-h-[30px] w-full shrink-0 resize-none rounded-[10px] bg-ink/[0.09] pr-16 pl-8 py-[7px] text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.12] focus:ring-1 focus:ring-[var(--accent)]"
-            style={{ fieldSizing: "content" } as React.CSSProperties}
-          />
-          {capture.trim() && <Hint keys={"↩\u{FE0E}"} label="Save" className="absolute top-[7px] right-3" />}
+    <div ref={root} tabIndex={-1} className="relative flex h-full flex-col gap-2 px-4 pt-2 pb-3 outline-none" style={accentStyle(s.notch.accentColor)} onKeyDown={onKeyDown}>
+      {strip > 0 && (
+        <div className="on-dark absolute inset-x-0 flex items-center justify-between pr-3 pl-4 text-ink" style={{ top: -strip, height: strip, ...accentStyle(s.notch.accentColor) }}>
+          <span className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight">
+            <Logo className="size-[18px]" />
+            Notchboard
+            <span className="ml-1.5">{unlock}</span>
+          </span>
+          {controls}
         </div>
       )}
 
-      {s.history.enabled && (
-        <div className="flex shrink-0 items-center gap-1 text-[11px]">
+      {(s.history.enabled || strip === 0) && (
+        <div className="flex h-6 shrink-0 items-center gap-3 text-[12px]">
           {searchOpen ? (
-            <div className="flex flex-1 items-center gap-1.5 rounded-full bg-ink/[0.09] px-2.5 py-[3px]">
-              <Search className="size-3 text-ink/60" />
+            <div className="flex h-6 flex-1 items-center gap-2">
+              <Search className="size-3.5 text-[var(--accent)]" />
               <input
                 ref={searchRef}
                 value={query}
@@ -411,46 +466,42 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
                     if (e.key === "Enter" && items[0]) activate(items[0], e);
                   }
                 }}
-                placeholder="Search history"
-                className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink/60"
+                placeholder="Search everything you've copied"
+                className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink/60"
               />
             </div>
           ) : (
-            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-4 overflow-x-auto">
               {FILTERS.filter((f) => f.id !== "pinned" || s.history.pinsEnabled).map((f) => (
-                <Chip key={f.id} active={filter === f.id && !collectionId} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
+                <FilterTab key={f.id} active={filter === f.id && !collectionId} count={items.length} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
                   {f.label}
-                </Chip>
+                </FilterTab>
               ))}
               {canCollections &&
                 collections.map((c) => (
-                  <Chip key={c.id} active={collectionId === c.id} onClick={() => { setCollectionId(collectionId === c.id ? null : c.id); setFilter("all"); setSelected(0); }}>
+                  <FilterTab key={c.id} active={collectionId === c.id} count={items.length} onClick={() => { setCollectionId(collectionId === c.id ? null : c.id); setFilter("all"); setSelected(0); }}>
                     {c.emoji ? `${c.emoji} ` : ""}
                     {c.name}
-                  </Chip>
+                  </FilterTab>
                 ))}
             </div>
           )}
-          <button
-            title={canSearch ? "Search (⌘F)" : "Search is a Pro feature"}
-            className={`rounded-md p-1 hover:bg-ink/10 ${canSearch ? "text-ink/60" : "text-ink/25"}`}
-            onClick={() => {
-              if (!canSearch) return handleError("pro_required");
-              setSearchOpen((o) => !o);
-              setQuery("");
-              requestAnimationFrame(() => searchRef.current?.focus());
-            }}
-          >
-            <Search className="size-3.5" />
-          </button>
+          {strip === 0 && unlock}
+          {strip === 0 && controls}
         </div>
       )}
 
-      <div ref={area} className="relative min-h-0 flex-1">
+      <div ref={area} className="relative -mx-1 min-h-0 flex-1">
         {empty ?? (
-          <div ref={scrollRef} role="listbox" className="no-scrollbar h-full overflow-x-auto overflow-y-hidden" style={{ maskImage: `linear-gradient(to right, #000 calc(100% - ${FADE}px), transparent)` }} onWheel={(e) => {
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) scrollRef.current!.scrollLeft += e.deltaY;
-          }}>
+          <div
+            ref={scrollRef}
+            role="listbox"
+            className="no-scrollbar h-full overflow-x-auto overflow-y-hidden"
+            style={{ maskImage: `linear-gradient(to right, #000 calc(100% - ${FADE}px), transparent)` }}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) scrollRef.current!.scrollLeft += e.deltaY;
+            }}
+          >
             <div className="relative h-full" style={{ width: virt.getTotalSize() }}>
               {virt.getVirtualItems().map((col) => (
                 <div
@@ -472,7 +523,9 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
                         compact={grid}
                         width={cardW}
                         height={cardH}
-                        accent={accent}
+                        animated={animated}
+                        dealDelay={animated && opening ? idx * DEAL_STEP : null}
+                        picked={picks.includes(item.id) ? picks.indexOf(item.id) + 1 : undefined}
                         onSelect={() => setSelected(idx)}
                         onActivate={(e) => activate(item, e)}
                         onMenu={(e) => openMenu(item, e)}
@@ -486,59 +539,76 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
             </div>
           </div>
         )}
+        <AnimatePresence>
+          {message && (
+            <motion.div
+              className="absolute bottom-2.5 left-1/2 z-30 flex max-w-[92%] items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]"
+              initial={{ opacity: 0, y: 14, x: "-50%" }}
+              animate={{ opacity: 1, y: 0, x: "-50%" }}
+              exit={{ opacity: 0, y: 8, x: "-50%" }}
+              transition={{ duration: 0.16 }}
+            >
+              <span className="truncate">{message.text}</span>
+              {notice?.action && (
+                <button className="shrink-0 font-semibold text-[var(--accent)] hover:underline" onClick={notice.action.run}>
+                  {notice.action.label}
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      <div className="flex h-[18px] shrink-0 items-center gap-2 text-[10px] text-ink/60">
-        {notice ? (
-          <span className="flex min-w-0 items-center gap-2 text-ink/80">
-            <span className="truncate">{notice.text}</span>
-            {notice.action && (
-              <button className="shrink-0 font-semibold text-[var(--accent)] hover:underline" onClick={notice.action.run}>
-                {notice.action.label}
-              </button>
-            )}
-          </span>
-        ) : toast ? (
-          <span className="truncate text-ink/80">
-            {toast.label}
-            {toast.preview ? ` · ${toast.preview}` : ""}
-          </span>
-        ) : (
-          <>
-            <span>
-              {items.length} {items.length === 1 ? "item" : "items"}
-            </span>
-            {!pro && s.history.enabled && (
-              <button className="hover:text-ink/80" onClick={() => void api.openSettings("pro")}>
-                · Free keeps {s.history.maxItems} · Unlock Pro
-              </button>
-            )}
-            {needAx && (
-              <button className="text-alert hover:underline" onClick={() => void api.requestAccessibility()}>
+      <div className="flex min-h-7 shrink-0 items-end gap-4">
+        {showCapture && (
+          <div className="relative flex min-w-0 flex-1">
+            <motion.span key={isTask ? "task" : "note"} className="absolute top-[7px] left-2.5 text-[var(--accent)]" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
+              {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
+            </motion.span>
+            <textarea
+              ref={captureRef}
+              rows={1}
+              value={capture}
+              onChange={(e) => setCapture(e.target.value)}
+              onFocus={() => setCapFocus(true)}
+              onBlur={() => setCapFocus(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void submitCapture();
+                }
+              }}
+              placeholder={capFocus && s.capture.prefixes ? "Start with t for a task, add #tag, end with ! to pin" : "Jot something down"}
+              className="h-7 max-h-[60px] min-h-7 w-full shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pr-24 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]"
+              style={{ fieldSizing: "content" } as React.CSSProperties}
+            />
+            {capture.trim() && <Hint keys={"↩\u{FE0E}"} label={isTask ? "Save task" : "Save note"} className="absolute top-1.5 right-2.5" />}
+          </div>
+        )}
+        {!capFocus && !empty && (
+          <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
+            {picks.length > 0 ? (
+              <motion.span className="flex items-center gap-3 text-[12px]" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
+                <button className="text-ink/70 hover:text-ink" onClick={() => setPicks([])}>
+                  Clear
+                </button>
+                <button className="h-7 rounded-lg bg-[var(--accent)] px-3 font-semibold text-[var(--on-accent)] hover:brightness-110" onClick={() => void copyPicks()}>
+                  {picks.length === 1 ? "Copy 1 card" : `Copy ${picks.length} cards as one`}
+                </button>
+              </motion.span>
+            ) : needAx ? (
+              <button className="text-[11px] text-alert hover:underline" onClick={() => void api.requestAccessibility()}>
                 Allow Accessibility for ⌘1–9
               </button>
+            ) : (
+              <>
+                <Hint keys={"↩\u{FE0E}"} label="Copy" />
+                <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
+                <Hint keys="⇧ click" label="Stitch" />
+              </>
             )}
-          </>
+          </span>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {!notice && !toast && !empty && (
-            <span className="mr-2 flex gap-2.5">
-              <Hint keys={"↩\u{FE0E}"} label="Copy" />
-              <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
-              <Hint keys="Space" label="Preview" />
-            </span>
-          )}
-          <button
-            title={s.state.paused ? "Resume recording" : "Pause recording"}
-            className={`rounded p-1 hover:bg-ink/10 ${s.state.paused ? "text-alert" : ""}`}
-            onClick={() => void api.setPaused(!s.state.paused)}
-          >
-            {s.state.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
-          </button>
-          <button title="Settings (⌘,)" className="rounded p-1 hover:bg-ink/10" onClick={() => void api.openSettings()}>
-            <Gear className="size-3" />
-          </button>
-        </div>
       </div>
 
       {preview && <Preview item={preview} onClose={() => setPreview(null)} />}
@@ -558,23 +628,37 @@ export default function Shelf({ settings: s, pro, via, openCount, toast }: Props
   );
 }
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function IconButton({ title, on, dim, onClick, children }: { title: string; on?: boolean; dim?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      title={title}
+      aria-label={title}
+      className={`rounded-md p-1.5 transition-colors hover:bg-ink/10 hover:text-ink ${on ? "text-[var(--accent)]" : dim ? "text-ink/35" : "text-ink/70"}`}
       onClick={onClick}
-      className={`shrink-0 rounded-full px-2.5 py-[3px] whitespace-nowrap transition-colors ${
-        active ? "bg-ink/[0.18] font-medium text-ink" : "text-ink/60 hover:bg-ink/10 hover:text-ink"
-      }`}
     >
       {children}
     </button>
   );
 }
 
+function FilterTab({ active, count, onClick, children }: { active: boolean; count: number; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} className={`relative h-6 shrink-0 whitespace-nowrap transition-colors ${active ? "font-semibold text-ink" : "text-ink/65 hover:text-ink"}`}>
+      {children}
+      {active && <span className="ml-1 font-normal text-ink/60 tabular-nums">{count}</span>}
+      {active && (
+        <motion.span layoutId="filter" className="absolute inset-x-0 bottom-0 text-[var(--accent)]" transition={{ type: "spring", stiffness: 500, damping: 36 }}>
+          <Stitch />
+        </motion.span>
+      )}
+    </button>
+  );
+}
+
 function Hint({ keys, label, className = "" }: { keys: string; label: string; className?: string }) {
   return (
-    <span className={`flex items-center gap-1 text-[10px] leading-4 text-ink/60 ${className}`}>
-      <kbd className="rounded bg-ink/[0.12] px-1 font-sans text-ink/75">{keys}</kbd>
+    <span className={`flex items-center gap-1 text-[11px] leading-4 text-ink/65 ${className}`}>
+      <span className="font-semibold text-ink/85">{keys}</span>
       {label}
     </span>
   );
@@ -582,9 +666,14 @@ function Hint({ keys, label, className = "" }: { keys: string; label: string; cl
 
 function EmptyState({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-ink/60">
-      <span>{text}</span>
-      {children}
+    <div className="flex h-full items-center justify-center gap-4 text-[13px] text-ink/75">
+      <motion.span className="text-[var(--accent)]" initial={{ y: -10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: "spring", stiffness: 260, damping: 16 }}>
+        <Logo outline className="size-16" />
+      </motion.span>
+      <span className="flex flex-col items-start gap-1">
+        <span>{text}</span>
+        {children}
+      </span>
     </div>
   );
 }

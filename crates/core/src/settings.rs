@@ -30,7 +30,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             general: General::default(),
             notch: Notch::default(),
             confirm: Confirm::default(),
@@ -98,7 +98,7 @@ impl Default for Notch {
             external_displays: false,
             display: "builtin".into(),
             theme: "dark".into(),
-            accent_color: "#0A84FF".into(),
+            accent_color: "#FFB224".into(),
             animation: "spring".into(),
             layout: "row".into(),
         }
@@ -362,13 +362,31 @@ impl Settings {
     }
 
     pub fn from_json(s: &str) -> Self {
-        serde_json::from_str(s).unwrap_or_default()
+        let mut out: Self = serde_json::from_str(s).unwrap_or_default();
+        if out.version < 2 {
+            if out.notch.accent_color == "#0A84FF" {
+                out.notch.accent_color = Settings::default().notch.accent_color;
+            }
+            out.version = 2;
+        }
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_default_accent_becomes_brand() {
+        let old = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#0A84FF"}}"##);
+        assert_eq!(old.notch.accent_color, "#FFB224");
+        assert_eq!(old.version, 2);
+        let custom = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#30D158"}}"##);
+        assert_eq!(custom.notch.accent_color, "#30D158");
+        let chosen = Settings::from_json(r##"{"version":2,"notch":{"accentColor":"#0A84FF"}}"##);
+        assert_eq!(chosen.notch.accent_color, "#0A84FF");
+    }
 
     #[test]
     fn appearance_defaults_and_clamps() {

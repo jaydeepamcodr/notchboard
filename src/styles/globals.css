@@ -3,48 +3,37 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-ink: #000;
+  --color-ink: #12131c;
   --color-alert: #9a5b00;
   --color-bad: #c81e1e;
+  --color-brand: #33418f;
+  --color-on-brand: #fff;
+  --color-denim: #262f66;
 }
 
 :root {
   --card: #fff;
-  --card-end: #fff;
-  --card-line: rgba(0, 0, 0, 0.14);
+  --card-shadow: 0 0 0 0.5px rgba(28, 34, 74, 0.14), 0 1px 2px rgba(28, 34, 74, 0.1);
   --popover: #fbfbfd;
   --well: #fff;
-  --kind-text: #636366;
-  --kind-link: #0071a4;
-  --kind-image: #c2255c;
-  --kind-file: #1d62d1;
-  --kind-color: #c2500a;
-  --kind-code: #0b7a53;
-  --kind-note: #946600;
-  --kind-task: #1e8e3e;
-  --kind-sensitive: #a85b00;
 }
 
-/* .on-dark: parts that stay dark in light mode (image cards, the onboarding demo). */
+/* .on-dark: parts that stay dark in light mode (black strip, code and image cards, denim panels). */
 .dark,
 .on-dark {
-  --color-ink: #fff;
+  --color-ink: #f3f3f8;
   --color-alert: #fcd34d;
   --color-bad: #fca5a5;
-  --card: #17171a;
-  --card-end: #151517;
-  --card-line: rgba(255, 255, 255, 0.12);
-  --popover: #232326;
-  --well: #060607;
-  --kind-text: #c7c7cc;
-  --kind-link: #64d2ff;
-  --kind-image: #ff8fb1;
-  --kind-file: #7db2ff;
-  --kind-color: #ff9f5a;
-  --kind-code: #7ee2b8;
-  --kind-note: #ffd60a;
-  --kind-task: #5be07d;
-  --kind-sensitive: #ffb340;
+  --color-brand: #ffb224;
+  --color-on-brand: #1c1403;
+  --card: #1d1f2a;
+  --card-shadow: none;
+  --popover: #262936;
+  --well: #0a0b10;
+}
+
+.stitch {
+  background: repeating-linear-gradient(90deg, currentColor 0 7px, transparent 7px 11px);
 }
 
 html,
@@ -68,13 +57,13 @@ body.browser-preview.window-notch {
 
 body.window-settings,
 body.window-onboarding {
-  background: #f5f5f7;
+  background: #f2f3f8;
   color-scheme: light;
 }
 
 .dark body.window-settings,
 .dark body.window-onboarding {
-  background: #1e1e20;
+  background: #14151d;
   color-scheme: dark;
 }
 

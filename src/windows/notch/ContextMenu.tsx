@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { colorFormats } from "../../lib/format";
 import type { Collection, Item } from "../../lib/types";
 
 export type MenuAction =
@@ -12,6 +13,9 @@ export type MenuAction =
   | "reveal"
   | "copyPath"
   | "delete"
+  | "copyRgb"
+  | "copyHsl"
+  | "pick"
   | { collection: string | null };
 
 interface Props {
@@ -52,13 +56,14 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
 
   const files = item.kind === "file" || item.kind === "image";
   const text = !files && item.kind !== "color";
+  const formats = item.kind === "color" ? colorFormats(item.meta.hex ?? item.preview) : null;
 
   const entry = (label: string, a: MenuAction, opts: { danger?: boolean; hint?: string; disabled?: boolean } = {}) => (
     <button
       key={label}
       disabled={opts.disabled}
       className={`group/entry flex w-full items-center rounded-[5px] px-2 py-[2px] text-left disabled:opacity-40 ${
-        opts.danger ? "hover:bg-red-600 hover:text-white" : "hover:bg-[var(--accent)] hover:text-white"
+        opts.danger ? "hover:bg-red-600 hover:text-white" : "hover:bg-[var(--accent)] hover:text-[var(--on-accent)]"
       }`}
       onMouseEnter={() => setSub(false)}
       onClick={() => {
@@ -67,7 +72,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       }}
     >
       {label}
-      {opts.hint && <span className="ml-auto pl-4 text-ink/55 group-hover/entry:text-white/80">{opts.hint}</span>}
+      {opts.hint && <span className="ml-auto pl-4 text-ink/55 group-hover/entry:text-inherit">{opts.hint}</span>}
     </button>
   );
   const sep = (k: string) => <div key={k} className="my-0.5 h-px bg-ink/10" />;
@@ -81,13 +86,16 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
     >
       {entry("Copy", "copy", { hint: "↩\u{FE0E}" })}
       {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩\u{FE0E}" })}
+      {formats && entry(`Copy ${formats.rgb}`, "copyRgb")}
+      {formats && entry(`Copy ${formats.hsl}`, "copyHsl")}
       {entry("Paste", "paste", { hint: "⌘↩\u{FE0E}" })}
       {text && entry("Paste as Plain Text", "pastePlain")}
+      {!files && !item.sensitive && entry("Stitch with Others", "pick", { hint: "⇧ click" })}
       {sep("s1")}
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
       {collections && (
         <div className="relative" onMouseEnter={() => setSub(true)}>
-          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] hover:text-white disabled:opacity-40">
+          <button disabled={!pro} className="flex w-full items-center rounded-[5px] px-2 py-[2px] text-left hover:bg-[var(--accent)] hover:text-[var(--on-accent)] disabled:opacity-40">
             Add to Collection {pro ? "" : "(Pro)"}
             <span className="ml-auto pl-4 text-ink/55">▸</span>
           </button>

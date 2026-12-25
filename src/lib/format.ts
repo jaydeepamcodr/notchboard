@@ -66,3 +66,24 @@ export function accelFromEvent(e: KeyboardEvent): string | null {
   if (mods.length === 0) return null;
   return [...mods, e.code].join("+");
 }
+
+/** "#FF5733" → rgb() and hsl() strings; null when it isn't a plain hex colour. */
+export function colorFormats(hex: string): { rgb: string; hsl: string } | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const max = Math.max(r, g, b) / 255;
+  const min = Math.min(r, g, b) / 255;
+  const l = (max + min) / 2;
+  const d = max - min;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let hue = 0;
+  if (d !== 0) {
+    if (max === r / 255) hue = ((g - b) / 255 / d) % 6;
+    else if (max === g / 255) hue = (b - r) / 255 / d + 2;
+    else hue = (r - g) / 255 / d + 4;
+  }
+  const deg = Math.round((hue * 60 + 360) % 360);
+  return { rgb: `rgb(${r}, ${g}, ${b})`, hsl: `hsl(${deg}, ${Math.round(sat * 100)}%, ${Math.round(l * 100)}%)` };
+}
