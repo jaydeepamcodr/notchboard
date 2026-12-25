@@ -10,6 +10,7 @@ import type { Collection, Counts, ConfirmPayload, DropAt, Filter, Item, OpenVia,
 import { accentStyle, Logo } from "../../components/brand";
 import { Bubble, Close, Code, Drop, FileLine, Folder, Gear, Grid, InOrder, Inbox, LinkLine, More, Pause, Pencil, Picture, PinLine, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
+import BlankNote from "./BlankNote";
 import ContextMenu, { canEdit, canOpen, type MenuAction } from "./ContextMenu";
 import EditCard from "./EditCard";
 import NotesView from "./NotesView";
@@ -56,6 +57,8 @@ interface Props {
 const UNDO_MS = 6000;
 /** The full explanation is shown once per run; after that a short notice is enough. */
 let askedToPaste = false;
+/** A quick note that was not saved yet, kept while the shelf is closed. */
+let quickDraft = "";
 
 interface Notice {
   text: string;
@@ -80,7 +83,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const [switched, setSwitched] = useState(false);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [capture, setCapture] = useState("");
+  const [capture, setCapture] = useState(quickDraft);
   const [selected, setSelected] = useState(0);
   const [menu, setMenu] = useState<{ item: Item; x: number; y: number } | null>(null);
   const [preview, setPreview] = useState<Item | null>(null);
@@ -105,6 +108,11 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
 
   const root = useRef<HTMLDivElement>(null);
   const captureRef = useRef<HTMLTextAreaElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const noteFrom = useRef<{ x: number; y: number } | null>(null);
+  const loads = useRef(0);
+  /** The search the cards on screen belong to. */
+  const shownFor = useRef("");
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const spilledRef = useRef("all|");
@@ -134,6 +142,9 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const padView = notesView || repliesView;
   const endEditRequest = useCallback(() => setEditId(null), []);
   useAutoGrow(captureRef, capture, QUICK_MAX_H);
+  useEffect(() => {
+    quickDraft = capture;
+  }, [capture]);
   const canSearch = s.history.search;
   // Without the permission a click copies, once the user has seen why.
   const clickPastes = s.history.clickPastes && !(askedToPaste && perms && !perms.accessibility);
@@ -150,8 +161,9 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     if (!s.history.enabled && !s.capture.enabled) {
       setItems([]);
       setLoaded(true);
-      return;
+      return [];
     }
+    const turn = ++loads.current;
     const q = canSearch && query.trim() ? query.trim() : undefined;
     // Search looks everywhere, whatever is chosen at the side. Notes and Replies search themselves.
     const everywhere = q !== undefined && filter !== "notes" && filter !== "replies";
@@ -166,7 +178,11 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     api.getCounts().then(setCounts);
     // A reply found by its name is most likely the one that's wanted.
     const named = (i: Item) => i.kind === "reply" && !!i.meta.title?.toLowerCase().includes(q!.toLowerCase());
-    setItems(everywhere ? [...list.filter(named), ...list.filter((i) => !named(i))] : list);
+    const found = everywhere ? [...list.filter(named), ...list.filter((i) => !named(i))] : list;
+    // A slower, older search must not replace a newer one.
+    if (turn !== loads.current) return found;
+    setItems(found);
+    shownFor.current = q ?? "";
     setLoaded(true);
     if (!q) {
       const now = `${filter}|${collectionId ?? ""}`;
@@ -177,6 +193,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
       spilledRef.current = now;
       setSpilled(now);
     }
+    return found;
   }, [filter, query, collectionId, source, canSearch, canCollections, s.history.enabled, s.history.replies, s.capture.enabled]);
 
   useEffect(() => {
@@ -234,7 +251,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const tips = [
     { text: "Right-click a card for more", on: true },
     { text: "⇧-click cards to combine them", on: true },
-    { text: "Start typing to search", on: canSearch },
+    { text: s.capture.enabled ? "Just type: find a card, or save a note" : "Start typing to search", on: canSearch },
     { text: "Press ⌘E to edit a copy, then paste it", on: s.history.editBeforePaste },
     { text: "Drag a card into any app", on: true },
     { text: "Paste several in a row: ⋯ → Keep open", on: s.notch.keepOpen },
@@ -261,8 +278,8 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   }, [filter, collectionId, source, items, picks, searchOpen]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || popover !== null || editing !== null || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, popover, editing, askPaste, capture, writing, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || popover !== null || editing !== null || askPaste !== null || (capture.trim() !== "" && capFocus) || writing || (searchOpen && query !== ""));
+  }, [menu, popover, editing, askPaste, capture, capFocus, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -498,6 +515,8 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   async function submitCapture() {
     const text = capture.trim();
     if (!text) return;
+    const card = noteRef.current?.getBoundingClientRect();
+    noteFrom.current = card ? { x: card.x, y: card.y } : null;
     try {
       if (quickTask && !s.capture.prefixes) await api.saveNote({ task: true, text, tags: [], pinned: false });
       else await api.capture(quickTask && !/^t /i.test(text) ? `t ${text}` : text);
@@ -505,6 +524,30 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     } catch (e) {
       handleError(e);
     }
+  }
+
+  /** Save what was typed in the search field as a note. */
+  async function keepTyped() {
+    const text = query.trim();
+    if (!text) return;
+    try {
+      await api.capture(text);
+      setSearchOpen(false);
+      setQuery("");
+      root.current?.focus();
+    } catch (e) {
+      handleError(e);
+    }
+  }
+
+  async function enterSearch(e: { metaKey: boolean; altKey: boolean; shiftKey: boolean }) {
+    if (e.metaKey && canKeep) return void keepTyped();
+    // The cards on screen can still be those of the letter before.
+    const found = shownFor.current === query.trim() ? items : await load();
+    if (found[0]) {
+      root.current?.focus();
+      activate(found[0], { ...e, metaKey: false });
+    } else if (canKeep) void keepTyped();
   }
 
   async function movePin(item: Item, dir: -1 | 1) {
@@ -527,6 +570,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
       else if (menu) setMenu(null);
       else if (popover) setPopover(null);
       else if (editing) closeEditor();
+      else if (e.target === noteRef.current) root.current?.focus();
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
       else if (source) setSource(null);
@@ -553,7 +597,8 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     if (padView && !e.metaKey) return;
     if (e.key === "Tab") {
       e.preventDefault();
-      if (document.activeElement === captureRef.current) root.current?.focus();
+      if (typing) root.current?.focus();
+      else if (e.shiftKey && showNote) noteRef.current?.focus();
       else if (s.notch.pockets) root.current?.querySelector<HTMLElement>("nav [aria-current]")?.focus();
       else if (showCapture) captureRef.current?.focus();
       return;
@@ -610,7 +655,10 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
       setKeysUsed(true);
       const c = colOf(selected);
       const next = columns[c + across];
-      if (!next) return;
+      if (!next) {
+        if (across < 0) noteRef.current?.focus();
+        return;
+      }
       const row = selected - columns[c].at + down;
       if (row >= 0) setSelected(next.at + Math.min(row, next.n - 1));
     };
@@ -647,8 +695,15 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         }
         return;
     }
-    // Just start typing to search.
-    if (canSearch && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    // Just start typing to search. Without search it goes on the blank note.
+    const letter = e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (!canSearch && letter && showNote) {
+      e.preventDefault();
+      setCapture((c) => c + e.key);
+      noteRef.current?.focus();
+      return;
+    }
+    if (canSearch && letter) {
       e.preventDefault();
       flushSync(() => {
         setSearchOpen(true);
@@ -794,6 +849,9 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const pockets = [...chosen, ...places.filter((p) => p.on && !chosen.includes(p))];
   const placeOrder = s.notch.pockets ? [...chosen, ...places.filter((p) => !chosen.includes(p))] : places;
   const showCapture = s.capture.enabled && s.capture.inShelf && !s.notch.pockets;
+  const canKeep = s.capture.enabled && !padView;
+  const showNote = s.capture.enabled && s.capture.inShelf && s.notch.pockets && s.history.enabled && !padView && !searchOpen;
+  const noteW = grid ? cardW : 150;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
   const smart = pocket && !searchOpen && filter === pocket && !collectionId && tipAt >= 0 ? `Opened here for ${app}` : undefined;
@@ -823,12 +881,24 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
           Resume
         </button>
       </EmptyState>
+    ) : query.trim() && canKeep ? (
+      <EmptyState text={`Nothing matches “${query.trim().slice(0, 60)}”.`}>
+        <button className="btn btn-primary mt-1" onClick={() => void keepTyped()}>
+          Save it as a {s.capture.prefixes && /^t /i.test(query) ? "task" : "note"}
+          <span className="font-normal opacity-80">{"↩\u{FE0E}"}</span>
+        </button>
+      </EmptyState>
     ) : (
       <EmptyState text={query ? `Nothing matches “${query}”.` : filter === "all" ? "Your pocket is empty. Copy something to fill it." : "Nothing here yet."} />
     );
   }
 
   const isTask = quickTask || (s.capture.prefixes && /^t /i.test(capture));
+  function toggleTask() {
+    setQuickTask(!isTask);
+    if (isTask) setCapture((c) => c.replace(/^t /i, ""));
+    (noteRef.current ?? captureRef.current)?.focus();
+  }
   const queueOn = !!queue && (queue.collecting || queue.left > 0);
   const keep = {
     label: keepOpen ? "Stop keeping open" : "Keep open",
@@ -946,15 +1016,23 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                       setSelected(0);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "ArrowDown" || e.key === "Enter") {
+                      if (e.key === "ArrowDown") {
                         e.preventDefault();
                         root.current?.focus();
-                        if (e.key === "Enter" && items[0]) activate(items[0], e);
+                      } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void enterSearch(e);
                       }
                     }}
-                    placeholder="Search, or try “images today” or “safari links”"
+                    placeholder={canKeep ? "Search, or write a note" : "Search, or try “images today” or “safari links”"}
                     className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink/60"
                   />
+                  {canKeep && query.trim() && items.length > 0 && (
+                    <button className="btn btn-sm" onMouseDown={(e) => e.preventDefault()} onClick={() => void keepTyped()}>
+                      Save as note
+                      <span className="font-normal opacity-70">{"⌘↩\u{FE0E}"}</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <span className="min-w-0 flex-1 truncate text-[12px] text-ink/75">
@@ -995,7 +1073,26 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
               />
             ) : repliesView ? (
               <RepliesView items={items} searching={searchOpen} editId={editId} onEditStarted={endEditRequest} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
-            ) : empty ?? (
+            ) : (
+              <>
+              {showNote && (
+                <BlankNote
+                  field={noteRef}
+                  text={capture}
+                  task={isTask}
+                  reminders={s.capture.reminders}
+                  width={noteW}
+                  height={rows * cardH + (rows - 1) * GAP}
+                  left={RING}
+                  animated={animated && opening}
+                  onText={setCapture}
+                  onTask={toggleTask}
+                  onFocus={setCapFocus}
+                  onSave={() => void submitCapture()}
+                />
+              )}
+              <div className="h-full" style={{ marginLeft: showNote ? noteW + GAP : 0 }}>
+              {empty ?? (
               <div
                 key={s.notch.pockets ? spilled : undefined}
                 ref={scrollRef}
@@ -1059,6 +1156,9 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                   ))}
                 </div>
               </div>
+              )}
+              </div>
+              </>
             )}
             <AnimatePresence>
               {message && (
@@ -1094,11 +1194,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                   aria-label={isTask ? "Switch to note" : "Switch to task"}
                   className="absolute top-0.5 left-1 z-10 rounded-md p-[5px] text-[var(--accent)] hover:bg-ink/10"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setQuickTask(!isTask);
-                    if (isTask) setCapture((c) => c.replace(/^t /i, ""));
-                    captureRef.current?.focus();
-                  }}
+                  onClick={toggleTask}
                 >
                   <motion.span key={isTask ? "task" : "note"} className="block" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
                     {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
@@ -1194,7 +1290,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         </div>
       </div>
 
-      {s.notch.pockets && places.length > 1 && <Pockets pockets={pockets} targets={lifted ? targetsFor(lifted.item) : dropping ? dropTargets(dropping.files) : null} over={(lifted ?? dropping)?.over ?? null} caught={(lifted?.caught && lifted.over) || (dropping?.caught && dropping.over) || null} animated={animated} accent={s.notch.accentColor} onUse={activate} onLeave={() => root.current?.focus()} />}
+      {s.notch.pockets && places.length > 1 && <Pockets pockets={pockets} targets={lifted ? targetsFor(lifted.item) : dropping ? dropTargets(dropping.files) : null} over={(lifted ?? dropping)?.over ?? null} caught={(lifted?.caught && lifted.over) || (dropping?.caught && dropping.over) || null} animated={animated} accent={s.notch.accentColor} noteFrom={noteFrom} onUse={activate} onLeave={() => root.current?.focus()} />}
       {lifted?.caught && (
         <motion.div
           className="pointer-events-none absolute z-50 h-[58px] w-[110px] rounded-[9px] bg-(--popover) bg-cover px-2 py-1.5 text-[11px] leading-[15px] font-semibold wrap-anywhere text-ink shadow-[0_8px_24px_rgba(0,0,0,0.45)]"

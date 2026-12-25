@@ -22,7 +22,7 @@ const shelfKeys = (pastes: boolean): [string, string][] => [
   ["⌥↩", pastes ? "Paste as plain text" : "Copy as plain text"],
   ["⌘1–9", "Paste item 1–9 (Pro)"],
   ["Space", "Preview"],
-  ["⌘[ / ⌘]", "Previous or next in the side list"],
+  ["⌘[ / ⌘]", "Previous or next pocket"],
   ["⌘E", "Edit, then paste"],
   ["⌘O", "Open the link, image or file"],
   ["⌘P", "Pin or unpin"],
@@ -30,7 +30,10 @@ const shelfKeys = (pastes: boolean): [string, string][] => [
   ["⌘← ⌘→", "Move a pinned card"],
   ["⌫", "Delete"],
   ["⌘F", "Search"],
-  ["Tab", "Switch between note field and cards"],
+  ["Just type", "Search. ↩ saves it as a note when nothing matches"],
+  ["⌘↩ while typing", "Save it as a note"],
+  ["⇧Tab", "Write on the blank note"],
+  ["Tab", "Switch between cards and pockets"],
   ["Esc", "Clear search, then close"],
 ];
 

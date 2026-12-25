@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { motion } from "motion/react";
 import * as api from "../../lib/api";
 import { onConfirm, onItemsChanged, subscribeAll } from "../../lib/events";
@@ -57,14 +57,16 @@ interface Props {
   /** Shown in place of the real cards, on the welcome page. */
   samples?: Record<string, Item[]>;
   onPeek?: () => void;
+  /** Where on the screen a note was just written: it falls from there. */
+  noteFrom?: RefObject<{ x: number; y: number } | null>;
   /** The keyboard goes back to the cards. */
   onLeave: () => void;
 }
 
-export default function Pockets({ pockets, targets, over, caught, animated, accent, onUse, samples, onPeek, onLeave }: Props) {
+export default function Pockets({ pockets, targets, over, caught, animated, accent, onUse, samples, onPeek, noteFrom, onLeave }: Props) {
   const [loaded, setLoaded] = useState<Record<string, Item[]>>({});
   const inside = samples ?? loaded;
-  const [falling, setFalling] = useState<{ id: number; key: string; x: number; from: number; copy: ConfirmPayload } | null>(null);
+  const [falling, setFalling] = useState<{ id: number; key: string; x: number; from: { x: number; y: number }; copy: ConfirmPayload } | null>(null);
   const [gulp, setGulp] = useState<string | null>(null);
   const row = useRef<HTMLElement>(null);
 
@@ -91,10 +93,14 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
         const find = (key: string) => row.current?.querySelector<HTMLElement>(`[data-key="${key}"]`);
         const el = find(pocketFor(copy.kind)) ?? find("all");
         if (!el || !row.current) return;
-        setFalling({ id: Date.now(), key: el.dataset.key!, x: el.offsetLeft + el.offsetWidth / 2, from: row.current.offsetWidth / 2, copy });
+        const written = noteFrom?.current;
+        if (noteFrom) noteFrom.current = null;
+        const box = row.current.getBoundingClientRect();
+        const from = written && pocketFor(copy.kind) === "notes" ? { x: written.x - box.x + 32, y: written.y - box.y } : { x: row.current.offsetWidth / 2, y: -230 };
+        setFalling({ id: Date.now(), key: el.dataset.key!, x: el.offsetLeft + el.offsetWidth / 2, from, copy });
       }),
     ]);
-  }, [animated]);
+  }, [animated, noteFrom]);
 
   useEffect(() => {
     if (!gulp) return;
@@ -155,10 +161,10 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
         <motion.span
           key={falling.id}
           aria-hidden
-          className={`pointer-events-none absolute top-0 left-0 z-[5] h-[44px] w-[64px] overflow-hidden rounded-[6px] px-1.5 py-1 text-[10px] leading-3 font-semibold shadow-[0_6px_18px_rgba(0,0,0,0.4)] ${falling.copy.kind === "note" ? "bg-[#ffc54d] text-[#2a1d00]" : "bg-white text-[#12131c]"}`}
+          className={`pointer-events-none absolute top-0 left-0 z-[5] h-[44px] w-[64px] overflow-hidden rounded-[6px] px-1.5 py-1 text-[10px] leading-3 font-semibold shadow-[0_6px_18px_rgba(0,0,0,0.4)] ${falling.copy.kind === "note" || falling.copy.kind === "task" ? "bg-[#ffc54d] text-[#2a1d00]" : "bg-white text-[#12131c]"}`}
           style={falling.copy.hex ? { background: falling.copy.hex } : undefined}
-          initial={{ x: falling.from - 32, y: -230, rotate: 0, scale: 1 }}
-          animate={{ x: [falling.from - 32, falling.x - 32, falling.x - 32], y: [-230, -62, 8], rotate: [0, -14, 0], scale: [1, 1, 0.7] }}
+          initial={{ x: falling.from.x - 32, y: falling.from.y, rotate: 0, scale: 1 }}
+          animate={{ x: [falling.from.x - 32, falling.x - 32, falling.x - 32], y: [falling.from.y, -62, 8], rotate: [0, -14, 0], scale: [1, 1, 0.7] }}
           transition={{ duration: 0.62, times: [0, 0.62, 1], ease: ["easeOut", "easeIn"] }}
           onAnimationComplete={() => {
             setGulp(falling.key);
