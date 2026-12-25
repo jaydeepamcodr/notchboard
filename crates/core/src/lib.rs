@@ -6,6 +6,7 @@ pub mod images;
 pub mod license;
 pub mod markdown;
 pub mod pipeline;
+pub mod places;
 pub mod remind;
 pub mod sensitive;
 pub mod settings;

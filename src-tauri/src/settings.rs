@@ -39,6 +39,9 @@ pub fn update(app: &AppHandle, mut next: Settings) -> Result<Settings, String> {
     if prev.privacy.encrypt_history != next.privacy.encrypt_history {
         set_encryption(app, next.privacy.encrypt_history);
     }
+    if prev.notch.smart_pocket && !next.notch.smart_pocket {
+        let _ = state.store().forget_habits();
+    }
     if prev.shortcuts != next.shortcuts || prev.capture.enabled != next.capture.enabled || prev.capture.hotkey_enabled != next.capture.hotkey_enabled {
         crate::shortcuts::register_all(app);
     }

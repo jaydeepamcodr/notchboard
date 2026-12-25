@@ -7,6 +7,7 @@ import type { Permissions } from "../../lib/types";
 import { Logo, Stitch } from "../../components/brand";
 import { Bell, Clipboard, LockLine, PasteIn, Pencil, Pointer, TaskCheck } from "../../components/icons";
 import { Toggle } from "../settings/controls";
+import PocketsStep from "./PocketsStep";
 
 const SAMPLE = "Hello from Notchboard 👋";
 
@@ -19,8 +20,17 @@ export default function OnboardingApp() {
   const [tried, setTried] = useState(false);
   const [choices, setChoices] = useState({ confirm: true, history: true, capture: true, sensitive: true, hover: true });
 
+  // Shown again later, the tour starts from what is switched on now.
+  const known = settings !== null;
   useEffect(() => {
-    if (step !== 3 && step !== 1) return;
+    if (!settings?.state.onboardingDone) return;
+    const s = settings;
+    setChoices({ confirm: s.confirm.enabled, history: s.history.enabled, capture: s.capture.enabled, sensitive: s.privacy.detectSensitive, hover: s.notch.openOnHover });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known]);
+
+  useEffect(() => {
+    if (step !== 4 && step !== 1) return;
     const check = () => api.checkPermissions().then(setPerms);
     void check();
     const id = window.setInterval(check, 2000);
@@ -55,6 +65,7 @@ export default function OnboardingApp() {
         </p>
       )}
     </div>,
+    <PocketsStep key="k" />,
     <div key="m" className="flex flex-col gap-2.5">
       <h2 className="mb-1 text-center text-[20px] font-semibold">More than copy and paste</h2>
       <Feature art={<DropArt />} title="Drop things in" text="Drag a file, picture or link to the notch. It opens and keeps it for you." />

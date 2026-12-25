@@ -63,8 +63,8 @@ export default function PreviewControls({ geometry, setGeometry, onConfirm, shel
       <button
         className="rounded-md bg-black/80 px-2 py-1 text-white"
         onClick={() => {
-          bus.emit("drop:hover", true);
-          window.setTimeout(() => bus.emit("drop:hover", false), 3000);
+          bus.emit("drop:over", { x: 300, y: 100, files: false });
+          window.setTimeout(() => bus.emit("drop:over", null), 3000);
         }}
       >
         drag over

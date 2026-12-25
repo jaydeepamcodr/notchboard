@@ -56,6 +56,8 @@ export interface Settings {
     layout: "row" | "grid";
     keepOpen: boolean;
     pockets: boolean;
+    pocketList: string[];
+    smartPocket: boolean;
   };
   confirm: {
     enabled: boolean;
@@ -206,7 +208,7 @@ export interface NoteInput {
   remindAt?: number;
 }
 
-export type Filter = "all" | "any" | "text" | "link" | "image" | "file" | "code" | "notes" | "replies" | "pinned";
+export type Filter = "all" | "any" | "text" | "link" | "image" | "file" | "code" | "color" | "notes" | "replies" | "pinned";
 
 export interface ListQuery {
   filter: Filter;
@@ -217,11 +219,19 @@ export interface ListQuery {
   offset: number;
 }
 
+/** Something from another app is held over the shelf, or was dropped on it. */
+export interface DropAt {
+  x: number;
+  y: number;
+  files: boolean;
+}
+
 export interface Counts {
   link: number;
   image: number;
   file: number;
   code: number;
+  color: number;
   pinned: number;
   todo: number;
 }

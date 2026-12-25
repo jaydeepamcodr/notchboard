@@ -48,6 +48,7 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
     match pipeline::process(&cap.raw, &s) {
         Decision::Ignore => {}
         Decision::Sensitive(kind) => {
+            state.shelf.copied();
             log::info!("sensitive copy ({kind:?})");
             state.guard_clipboard(cc);
             if s.history.enabled && kind != SensitiveKind::Concealed && s.privacy.sensitive_mode != SensitiveMode::DontStore {
@@ -68,6 +69,7 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
             }
         }
         Decision::Item(c) => {
+            state.shelf.copied();
             let mut waiting = None;
             if s.history.enabled {
                 if let Some(item) = build_item(&c, &cap, &s) {
@@ -88,7 +90,8 @@ pub fn handle(app: &AppHandle, cap: Captured, cc: isize) {
 }
 
 /// Keep something the user dragged onto the notch. Same privacy rules as a copy, but it was asked for, so pausing doesn't matter.
-pub fn dropped(app: &AppHandle, cap: Captured) {
+/// `pocket`: what it was dropped on ("pin", "toNote", "toTask", "toReply" or "c:" and a collection), if anything.
+pub fn dropped(app: &AppHandle, cap: Captured, pocket: Option<&str>) {
     let state = app.state::<AppState>();
     let mut s = state.settings();
     s.state.paused = false;
@@ -98,15 +101,29 @@ pub fn dropped(app: &AppHandle, cap: Captured) {
     match pipeline::process(&cap.raw, &s) {
         Decision::Ignore => warn(app, "Couldn't keep that", None),
         Decision::Sensitive(_) => warn(app, "Looks private, so it wasn't kept", None),
-        Decision::Item(c) => match build_item(&c, &cap, &s) {
-            Some(item) => {
-                if let Some(id) = store_item(app, &s, item, false) {
-                    let preview = state.store().get(&id).ok().flatten().map(|i| i.preview);
-                    emit_confirm(app, &s, confirm::simple(c.kind.into(), "Kept in your pocket", preview));
-                }
+        Decision::Item(c) => {
+            let as_text = matches!(pocket, Some("toNote" | "toTask" | "toReply"));
+            if let (true, Some(p), Some(text)) = (as_text, pocket, c.text.clone()) {
+                return match crate::commands::keep_text(app, p, text) {
+                    Ok(()) => {}
+                    Err(e) => warn(app, &e, None),
+                };
             }
-            None => warn(app, "Saving this kind is turned off in Settings", None),
-        },
+            match build_item(&c, &cap, &s) {
+                Some(item) => {
+                    if let Some(id) = store_item(app, &s, item, false) {
+                        let label = match pocket {
+                            _ if as_text => "Kept as a card. Only text can go there".to_string(),
+                            Some(p) => crate::commands::put_in(app, p, &id).unwrap_or_else(|e| e),
+                            None => "Kept in your pocket".into(),
+                        };
+                        let preview = state.store().get(&id).ok().flatten().map(|i| i.preview);
+                        emit_confirm(app, &s, confirm::simple(c.kind.into(), &label, preview));
+                    }
+                }
+                None => warn(app, "Saving this kind is turned off in Settings", None),
+            }
+        }
     }
 }
 

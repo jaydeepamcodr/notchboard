@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as bus from "./bus";
 import { isTauri } from "./tauri";
-import type { ConfirmPayload, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings } from "./types";
+import type { ConfirmPayload, DropAt, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings } from "./types";
 
 function sub<T>(name: string, cb: (p: T) => void): Promise<UnlistenFn> {
   if (!isTauri) return Promise.resolve(bus.on(name, (p) => cb(p as T)));
@@ -13,11 +13,12 @@ export const onGeometry = (cb: (g: Geometry) => void) => sub("geometry:changed",
 export const onSettings = (cb: (s: Settings) => void) => sub("settings:changed", cb);
 export const onItemsChanged = (cb: () => void) => sub("items:changed", cb);
 export const onCollectionsChanged = (cb: () => void) => sub("collections:changed", cb);
-export const onShelfOpen = (cb: (p: { via: OpenVia }) => void) => sub("shelf:open", cb);
+export const onShelfOpen = (cb: (p: { via: OpenVia; pocket?: string | null; app?: string | null }) => void) => sub("shelf:open", cb);
 export const onShelfClose = (cb: () => void) => sub("shelf:close", cb);
 export const onReminder = (cb: (r: Reminder | null) => void) => sub("reminder:changed", cb);
 export const onQueue = (cb: (q: QueueState) => void) => sub("queue:changed", cb);
-export const onDropHover = (cb: (over: boolean) => void) => sub("drop:hover", cb);
+export const onDropOver = (cb: (at: DropAt | null) => void) => sub("drop:over", cb);
+export const onDropLand = (cb: (at: DropAt) => void) => sub("drop:land", cb);
 /** One of our own cards is being dragged over the shelf (null = it left). */
 export const onCardOver = (cb: (at: { x: number; y: number } | null) => void) => sub("card:over", cb);
 export const onCardDrop = (cb: (at: { x: number; y: number }) => void) => sub("card:drop", cb);

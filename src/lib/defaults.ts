@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
     externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "grid", keepOpen: true, pockets: true,
+    pocketList: ["all", "link", "image", "notes", "replies"], smartPocket: true,
   },
   confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
   history: {

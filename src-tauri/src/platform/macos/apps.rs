@@ -13,6 +13,16 @@ pub fn frontmost_pid() -> Option<i32> {
     })
 }
 
+/// Bundle id and name of a running app.
+pub fn app_of(pid: i32) -> Option<(String, String)> {
+    autoreleasepool(|_| unsafe {
+        let a = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        let b = a.bundleIdentifier()?.to_string();
+        let n = a.localizedName().map(|n| n.to_string()).unwrap_or_else(|| b.clone());
+        Some((b, n))
+    })
+}
+
 pub fn is_self_active() -> bool {
     unsafe { NSRunningApplication::currentApplication().isActive() }
 }

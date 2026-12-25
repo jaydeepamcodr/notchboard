@@ -152,7 +152,7 @@ export default function NotchShape({ geometry: g, settings: s, pro, dark, shown,
                   <SheetCorner side="right" />
                 </>
               )}
-              <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} openCount={shelf.count} toast={shown} />
+              <Shelf settings={s} pro={pro} strip={g.hasNotch ? g.notchH : 0} via={shelf.via} pocket={shelf.pocket} app={shelf.app} openCount={shelf.count} toast={shown} />
             </motion.div>
           )}
         </motion.div>

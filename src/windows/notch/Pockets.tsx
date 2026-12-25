@@ -6,12 +6,10 @@ import type { ConfirmPayload, Filter, Item } from "../../lib/types";
 import { BRAND, onColor } from "../../components/brand";
 import { CheckCircle } from "../../components/icons";
 
-/** Always there; other places get a pocket while they are open. */
-export const POCKET_KEYS = ["all", "link", "image", "notes", "replies"];
-
 /** Every pocket has its own cut, so it is known by its shape. "patch" is the logo, with the notch in its top edge. */
-type Cut = "patch" | "jeans" | "window" | "pen" | "flap";
-const CUTS: Record<string, Cut> = { all: "patch", link: "jeans", image: "window", notes: "pen", replies: "flap", toNote: "pen", toTask: "pen", toReply: "flap" };
+type Cut = "patch" | "jeans" | "window" | "pen" | "flap" | "tab" | "box" | "button" | "dots";
+const CUTS: Record<string, Cut> = { all: "patch", link: "jeans", image: "window", notes: "pen", replies: "flap", file: "tab", code: "box", pinned: "button", color: "dots", pin: "button", toNote: "pen", toTask: "pen", toReply: "flap" };
+const cutOf = (key: string): Cut => CUTS[key] ?? (key.startsWith("c:") ? "box" : "patch");
 const POINT = "v24c0 3.6-1.4 6-4.2 6.8L52 38c-1.3.4-2.7.4-4 0L4.2 32.8C1.4 32 0 29.6 0 26V2";
 const ROUND = "v25c0 6-3.6 9.5-9 9.5H9c-5.4 0-9-3.5-9-9.5V2";
 const SHAPES: Record<Cut, { body: string; seam: string }> = {
@@ -19,6 +17,10 @@ const SHAPES: Record<Cut, { body: string; seam: string }> = {
   jeans: { body: `M0 1C0 0 1 0 2 .4 16 9.5 84 9.5 98 .4c1-.4 2-.4 2 .6${ROUND}Z`, seam: "M3 4.5C20 13 80 13 97 4.5" },
   window: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${ROUND}Z`, seam: "" },
   pen: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${POINT}Z`, seam: "M3 4h75M82 2v31" },
+  tab: { body: "M0 6C0 4.9.6 4 1.6 4H18c3 0 3-4 6-4h18c3 0 3 4 6 4h50.4c1 0 1.6.9 1.6 2v21c0 6-3.6 9.5-9 9.5H9c-5.4 0-9-3.5-9-9.5V6Z", seam: "M3 8.5h94" },
+  box: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${ROUND}Z`, seam: "M4 4h92v22c0 5-3 7.5-7 7.5H11c-4 0-7-2.5-7-7.5V4" },
+  button: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${ROUND}Z`, seam: "M3 9.5h94" },
+  dots: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${ROUND}Z`, seam: "M3 4h94" },
   flap: { body: `M0 2C0 .9.6 0 1.6 0h96.8C99.4 0 100 .9 100 2${ROUND}Z`, seam: "" },
 };
 
@@ -37,7 +39,12 @@ export interface Target {
   icon: ReactNode;
 }
 
-const pocketFor = (kind: string) => (kind === "link" || kind === "image" ? kind : kind === "note" || kind === "task" ? "notes" : "all");
+const pocketFor = (kind: string) => (kind === "note" || kind === "task" ? "notes" : kind);
+
+export function openStyle(accent: string): CSSProperties {
+  const brand = accent.toUpperCase() === BRAND;
+  return { ["--open" as string]: accent, ["--on-open" as string]: brand ? "#1c1403" : onColor(accent) };
+}
 
 interface Props {
   pockets: Pocket[];
@@ -47,28 +54,33 @@ interface Props {
   animated: boolean;
   accent: string;
   onUse: (item: Item, e: ReactMouseEvent) => void;
+  /** Shown in place of the real cards, on the welcome page. */
+  samples?: Record<string, Item[]>;
+  onPeek?: () => void;
   /** The keyboard goes back to the cards. */
   onLeave: () => void;
 }
 
-export default function Pockets({ pockets, targets, over, caught, animated, accent, onUse, onLeave }: Props) {
-  const [inside, setInside] = useState<Record<string, Item[]>>({});
+export default function Pockets({ pockets, targets, over, caught, animated, accent, onUse, samples, onPeek, onLeave }: Props) {
+  const [loaded, setLoaded] = useState<Record<string, Item[]>>({});
+  const inside = samples ?? loaded;
   const [falling, setFalling] = useState<{ id: number; key: string; x: number; from: number; copy: ConfirmPayload } | null>(null);
   const [gulp, setGulp] = useState<string | null>(null);
   const row = useRef<HTMLElement>(null);
 
-  const keys = pockets.map((p) => p.key).filter((k) => POCKET_KEYS.includes(k) || ["pinned", "file", "code"].includes(k)).join();
+  const keys = pockets.map((p) => p.key).join();
   useEffect(() => {
+    if (samples) return;
     let live = true;
-    const load = () =>
-      Promise.all(keys.split(",").map(async (k) => [k, await api.getItems({ filter: k as Filter, limit: 3, offset: 0 })] as const)).then((all) => live && setInside(Object.fromEntries(all)));
+    const top = (k: string) => api.getItems({ limit: 3, offset: 0, ...(k.startsWith("c:") ? { filter: "all", collectionId: k.slice(2) } : { filter: k as Filter }) });
+    const load = () => Promise.all(keys.split(",").map(async (k) => [k, await top(k)] as const)).then((all) => live && setLoaded(Object.fromEntries(all)));
     void load();
     const off = subscribeAll([onItemsChanged(() => void load())]);
     return () => {
       live = false;
       off();
     };
-  }, [keys]);
+  }, [keys, samples]);
 
   // A new copy falls from the notch into its pocket.
   useEffect(() => {
@@ -76,9 +88,10 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
     return subscribeAll([
       onConfirm((copy) => {
         if (["sensitive", "cleared", "warning"].includes(copy.kind)) return;
-        const el = row.current?.querySelector<HTMLElement>(`[data-key="${pocketFor(copy.kind)}"]`);
+        const find = (key: string) => row.current?.querySelector<HTMLElement>(`[data-key="${key}"]`);
+        const el = find(pocketFor(copy.kind)) ?? find("all");
         if (!el || !row.current) return;
-        setFalling({ id: Date.now(), key: pocketFor(copy.kind), x: el.offsetLeft + el.offsetWidth / 2, from: row.current.offsetWidth / 2, copy });
+        setFalling({ id: Date.now(), key: el.dataset.key!, x: el.offsetLeft + el.offsetWidth / 2, from: row.current.offsetWidth / 2, copy });
       }),
     ]);
   }, [animated]);
@@ -89,8 +102,7 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
     return () => window.clearTimeout(t);
   }, [gulp]);
 
-  const brand = accent.toUpperCase() === BRAND;
-  const open = { ["--open" as string]: accent, ["--on-open" as string]: brand ? "#1c1403" : onColor(accent) } as CSSProperties;
+  const open = openStyle(accent);
 
   function onKeyDown(e: ReactKeyboardEvent) {
     if (e.metaKey) return;
@@ -127,7 +139,7 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
             animate={caught === t.key ? { y: [-5, 5, 0], scale: [1.05, 1.1, 1], opacity: 1 } : { y: over === t.key ? -5 : 0, opacity: caught ? 0.4 : 1, scale: over === t.key ? 1.05 : 1 }}
             transition={caught ? { duration: 0.32 } : { type: "spring", stiffness: 520, damping: 30, delay: over ? 0 : i * 0.03 }}
           >
-            <Front cut={CUTS[t.key] ?? "patch"} on={over === t.key} open={over === t.key} icon={caught === t.key ? <CheckCircle className="size-3.5" /> : t.icon} label={t.label} />
+            <Front name={t.key} on={over === t.key} open={over === t.key} icon={caught === t.key ? <CheckCircle className="size-3.5" /> : t.icon} label={t.label} />
           </motion.div>
         ))}
       </div>
@@ -137,7 +149,7 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
   return (
     <nav ref={row} aria-label="Show" className="relative z-10 flex h-[44px] shrink-0 items-end gap-2" style={open} onKeyDown={onKeyDown}>
       {pockets.map((p, i) => (
-        <OnePocket key={p.key} pocket={p} cards={inside[p.key] ?? []} lean={i === 0 ? 1 : i === pockets.length - 1 ? -1 : 0} gulp={gulp === p.key} animated={animated} onUse={onUse} />
+        <OnePocket key={p.key} pocket={p} cards={inside[p.key] ?? []} lean={i === 0 ? 1 : i === pockets.length - 1 ? -1 : 0} gulp={gulp === p.key} animated={animated} onUse={onUse} onPeek={onPeek} />
       ))}
       {falling && (
         <motion.span
@@ -160,7 +172,7 @@ export default function Pockets({ pockets, targets, over, caught, animated, acce
   );
 }
 
-function OnePocket({ pocket: p, cards, lean, gulp, animated, onUse }: { pocket: Pocket; cards: Item[]; lean: number; gulp: boolean; animated: boolean; onUse: Props["onUse"] }) {
+function OnePocket({ pocket: p, cards, lean, gulp, animated, onUse, onPeek }: { pocket: Pocket; cards: Item[]; lean: number; gulp: boolean; animated: boolean; onUse: Props["onUse"]; onPeek?: () => void }) {
   const [near, setNear] = useState(false);
   const [focused, setFocused] = useState(false);
   const up = (near || focused) && !p.on;
@@ -173,7 +185,10 @@ function OnePocket({ pocket: p, cards, lean, gulp, animated, onUse }: { pocket: 
       style={{ zIndex: up ? 8 : undefined, transformOrigin: "50% 100%" }}
       animate={gulp ? { scaleY: [1, 0.8, 1.1, 1], scaleX: [1, 1.06, 0.97, 1] } : { scaleY: 1, scaleX: 1 }}
       transition={{ duration: 0.4 }}
-      onHoverStart={() => setNear(true)}
+      onHoverStart={() => {
+        setNear(true);
+        if (cards.length && !p.on) onPeek?.();
+      }}
       onHoverEnd={() => setNear(false)}
       onFocus={(e) => setFocused(e.target.matches(":focus-visible"))}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
@@ -182,13 +197,15 @@ function OnePocket({ pocket: p, cards, lean, gulp, animated, onUse }: { pocket: 
         <Peek key={item.id} item={item} at={place[i]} front={i === 0} up={up} away={p.on} lean={cards.length > 2 ? lean : lean * 0.4} animated={animated} onUse={(e) => onUse(item, e)} />
       ))}
       <button data-name aria-label={p.label} aria-current={p.on || undefined} title={p.count ? `${p.label}: ${p.count}` : undefined} className="absolute inset-0 z-[6] rounded-md outline-offset-2 focus-visible:outline-2 focus-visible:outline-[var(--accent)]" onMouseDown={(e) => e.preventDefault()} onClick={p.go}>
-        <Front cut={CUTS[p.key] ?? "patch"} on={p.on} open={near || focused || p.on} icon={p.icon} label={p.label} picture={p.key === "image" ? cards.find((c) => c.thumb && !c.sensitive)?.thumb : undefined} />
+        <Front name={p.key} on={p.on} open={near || focused || p.on} icon={p.icon} label={p.label} picture={p.key === "image" ? cards.find((c) => c.thumb && !c.sensitive)?.thumb : undefined} colors={p.key === "color" ? cards.flatMap((c) => (c.sensitive ? [] : c.meta.hex ?? [])) : undefined} />
       </button>
     </motion.div>
   );
 }
 
-function Front({ cut, on, open, icon, label, picture }: { cut: Cut; on: boolean; open: boolean; icon: ReactNode; label: string; picture?: string }) {
+/** The front of a pocket; it fills its parent. */
+export function Front({ name, on, open, icon, label, picture, colors }: { name: string; on: boolean; open: boolean; icon: ReactNode; label: string; picture?: string; colors?: string[] }) {
+  const cut = cutOf(name);
   const { body, seam } = SHAPES[cut];
   const seen = !!picture && !on;
   const thread = on ? "stroke-(--on-open) opacity-55" : "stroke-[#33418f] opacity-50 dark:stroke-[#ffb224] dark:opacity-65";
@@ -213,6 +230,14 @@ function Front({ cut, on, open, icon, label, picture }: { cut: Cut; on: boolean;
         <path d={body} fill="url(#twill)" opacity={on ? 0.14 : 0.07} />
         {seam && <path d={seam} fill="none" className={thread} strokeWidth="1.2" strokeDasharray="5 3.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
       </svg>
+      {cut === "button" && <span className={`${metal} top-[6.5px] left-1/2 size-[6px] -translate-x-1/2`} />}
+      {cut === "dots" && !!colors?.length && (
+        <span className="absolute inset-y-[9px] right-[6%] flex flex-col justify-center gap-[2px]">
+          {colors.map((c, i) => (
+            <span key={i} className="size-[6px] rounded-full ring-1 ring-white/50" style={{ background: c }} />
+          ))}
+        </span>
+      )}
       {cut === "jeans" && (
         <>
           <span className={`${metal} top-[6px] left-[5px] size-[4px]`} />
@@ -233,7 +258,7 @@ function Front({ cut, on, open, icon, label, picture }: { cut: Cut; on: boolean;
           <span className={`${metal} top-[4px] left-1/2 size-[5px] -translate-x-1/2`} />
         </span>
       )}
-      <span className={`relative flex min-w-0 items-center gap-1.5 px-1 text-[12px] leading-4 font-semibold ${cut === "flap" ? "h-[36px] pt-[11px]" : cut === "window" ? "h-[37px]" : "h-[36px] pt-[7px]"} ${cut === "pen" ? "pr-[18%]" : ""}`}>
+      <span className={`relative flex min-w-0 items-center gap-1.5 px-1 text-[12px] leading-4 font-semibold ${cut === "flap" || cut === "button" ? "h-[36px] pt-[11px]" : cut === "window" ? "h-[37px]" : "h-[36px] pt-[7px]"} ${cut === "pen" ? "pr-[18%]" : cut === "dots" && colors?.length ? "pr-[14%]" : ""}`}>
         <span className="shrink-0">{icon}</span>
         <span className="truncate">{label}</span>
       </span>

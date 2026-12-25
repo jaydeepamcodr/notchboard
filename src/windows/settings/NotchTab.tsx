@@ -1,10 +1,12 @@
 import { BRAND } from "../../components/brand";
+import PocketPicker from "./PocketPicker";
 import { Row, Section, Select, Slider, SwitchRow, Advanced } from "./controls";
 import type { TabProps } from "./types";
 
 const ACCENTS = [BRAND, "#0A84FF", "#30D158", "#FF375F", "#BF5AF2", "#64D2FF"];
 
-export default function NotchTab({ s, update, pro }: TabProps) {
+export default function NotchTab(props: TabProps) {
+  const { s, update, pro } = props;
   const n = s.notch;
   const c = s.confirm;
   return (
@@ -16,8 +18,19 @@ export default function NotchTab({ s, update, pro }: TabProps) {
         <SwitchRow label="Keep open" hint="Adds this to the ⋯ menu: the panel then stays open while you paste or drag several things." checked={n.keepOpen} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.keepOpen = v))} />
       </Section>
 
+      <Section title="Pockets">
+        <SwitchRow label="Pockets under your cards" hint="Rest on a pocket to look inside, or drop a card on it. Turn off for a list at the side." checked={n.pockets} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.pockets = v))} />
+        {n.pockets && n.enabled && <PocketPicker {...props} />}
+        <SwitchRow
+          label="Open the pocket you need"
+          hint="Opens on the pocket you use most in the app in front, like Replies in Mail. Right after a copy it always shows everything. What it learns stays on this Mac."
+          checked={n.smartPocket}
+          disabled={!n.enabled || !n.pockets}
+          onChange={(v) => update((d) => void (d.notch.smartPocket = v))}
+        />
+      </Section>
+
       <Section title="Look" note={pro ? undefined : "Themes and accent colours are part of Pro."}>
-        <SwitchRow label="Pockets" hint="Links, images, notes and replies each get a pocket under your cards. Turn off for a list at the side." checked={n.pockets} disabled={!n.enabled} onChange={(v) => update((d) => void (d.notch.pockets = v))} />
         <Row label="Cards">
           <Select
             value={n.layout}

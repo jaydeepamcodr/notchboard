@@ -122,7 +122,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r(list(a.query));
     case "get_counts": {
       const n = (f: ListQuery["filter"]) => list({ filter: f, limit: 999, offset: 0 }).length;
-      return r({ link: n("link"), image: n("image"), file: n("file"), code: n("code"), pinned: n("pinned"), todo: items.filter((i) => i.kind === "task" && !i.done).length });
+      return r({ link: n("link"), image: n("image"), file: n("file"), code: n("code"), color: n("color"), pinned: n("pinned"), todo: items.filter((i) => i.kind === "task" && !i.done).length });
     }
     case "get_item_full": {
       const it = items.find((i) => i.id === a.id);

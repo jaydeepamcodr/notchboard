@@ -1,3 +1,4 @@
+use crate::places::{MAX_POCKETS, PLACES};
 use serde::{Deserialize, Serialize};
 
 pub const FREE_MAX_ITEMS: u32 = 50;
@@ -87,6 +88,10 @@ pub struct Notch {
     pub layout: String,
     pub keep_open: bool,
     pub pockets: bool,
+    /// The pockets shown, in order: places, or "c:" and the id of a collection.
+    pub pocket_list: Vec<String>,
+    /// Open on the pocket that is most likely wanted in the app in front.
+    pub smart_pocket: bool,
 }
 
 impl Default for Notch {
@@ -107,6 +112,8 @@ impl Default for Notch {
             layout: "grid".into(),
             keep_open: true,
             pockets: true,
+            pocket_list: ["all", "link", "image", "notes", "replies"].map(String::from).to_vec(),
+            smart_pocket: true,
         }
     }
 }
@@ -357,6 +364,15 @@ impl Settings {
         if !matches!(n.layout.as_str(), "row" | "grid") {
             n.layout = "grid".into();
         }
+        let mut seen = std::collections::HashSet::new();
+        n.pocket_list.retain(|p| (PLACES.contains(&p.as_str()) || p.starts_with("c:")) && seen.insert(p.clone()));
+        if !seen.contains("all") {
+            n.pocket_list.insert(0, "all".into());
+        }
+        while n.pocket_list.len() > MAX_POCKETS {
+            let last = n.pocket_list.iter().rposition(|p| p != "all").unwrap();
+            n.pocket_list.remove(last);
+        }
         self.confirm.duration_ms = self.confirm.duration_ms.clamp(800, 3000);
         if !DURATIONS_CLEAR.contains(&self.privacy.auto_clear_sec) {
             self.privacy.auto_clear_sec = 30;
@@ -446,6 +462,16 @@ mod tests {
     fn two_rows_became_the_default() {
         assert_eq!(Settings::from_json(r#"{"version":3,"notch":{"layout":"row"}}"#).notch.layout, "grid");
         assert_eq!(Settings::from_json(r#"{"version":4,"notch":{"layout":"row"}}"#).notch.layout, "row");
+    }
+
+    #[test]
+    fn pocket_list_is_tidied() {
+        let mut s = Settings::from_json(r#"{"notch":{"pocketList":["code","code","nope","c:1"]}}"#);
+        s.clamp(true);
+        assert_eq!(s.notch.pocket_list, ["all", "code", "c:1"]);
+        s.notch.pocket_list = ["pinned", "link", "image", "file", "color", "code", "all"].map(String::from).to_vec();
+        s.clamp(true);
+        assert_eq!(s.notch.pocket_list, ["pinned", "link", "image", "file", "color", "all"]);
     }
 
     #[test]

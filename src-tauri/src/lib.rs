@@ -173,6 +173,8 @@ pub fn run() {
             commands::export_history,
             commands::import_history,
             commands::open_settings,
+            commands::open_welcome,
+            commands::drop_into,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notchboard");

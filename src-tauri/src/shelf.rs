@@ -4,9 +4,14 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notchboard_core::now_ms;
+use notchboard_core::places;
+use notchboard_core::settings::Settings;
+use notchboard_core::store::ListQuery;
 use serde::Serialize;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager};
 
+use crate::ingest::Captured;
 use crate::platform;
 use crate::state::AppState;
 
@@ -40,6 +45,11 @@ pub struct ShelfState {
     /// The user asked the shelf to stay open until they close it.
     kept: AtomicBool,
     prev_pid: AtomicI32,
+    copied_at: Mutex<Option<Instant>>,
+    /// The drag in progress carries files.
+    drag_files: AtomicBool,
+    /// Dropped, and waiting for the UI to say on which pocket.
+    dropped: Mutex<Option<Captured>>,
     confirm_until: Mutex<Option<Instant>>,
 }
 
@@ -60,6 +70,14 @@ impl ShelfState {
         self.own_drag.store(true, Ordering::Relaxed);
     }
 
+    pub fn copied(&self) {
+        *self.copied_at.lock().unwrap() = Some(Instant::now());
+    }
+
+    pub fn take_dropped(&self) -> Option<Captured> {
+        self.dropped.lock().unwrap().take()
+    }
+
     pub fn confirm_shown(&self, ms: u64) {
         *self.confirm_until.lock().unwrap() = Some(Instant::now() + Duration::from_millis(ms));
     }
@@ -72,11 +90,56 @@ impl ShelfState {
 #[derive(Serialize, Clone)]
 struct OpenPayload {
     via: Via,
+    /// Open on this pocket, chosen for the app with this name.
+    pocket: Option<String>,
+    app: Option<String>,
+}
+
+/// Something copied this recently is what the shelf was opened for.
+const JUST_COPIED: Duration = Duration::from_secs(20);
+
+/// The pocket to open for the app in front, and the app's name.
+fn smart_pocket(state: &AppState, s: &Settings, pid: i32) -> Option<(String, String)> {
+    if !s.notch.pockets || !s.notch.smart_pocket || !s.history.enabled {
+        return None;
+    }
+    if state.shelf.copied_at.lock().unwrap().is_some_and(|t| t.elapsed() < JUST_COPIED) {
+        return None;
+    }
+    let (bundle, name) = platform::app_of(pid)?;
+    let store = state.store();
+    let place = places::pick(&bundle, &store.habits(&bundle).unwrap_or_default(), &s.notch.pocket_list)?;
+    let off = (place == "notes" && !s.capture.enabled) || (place == "replies" && !s.history.replies);
+    let query = ListQuery { filter: place.clone(), limit: 1, ..Default::default() };
+    if off || store.list(&query, now_ms()).ok()?.is_empty() {
+        return None;
+    }
+    Some((place, name))
+}
+
+/// Remember what is used in which app, for `smart_pocket`.
+pub fn learn(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let s = state.settings();
+    let pid = state.shelf.prev_pid.load(Ordering::Relaxed);
+    if !s.notch.smart_pocket || pid <= 0 {
+        return;
+    }
+    let Some((bundle, _)) = platform::app_of(pid) else { return };
+    if s.privacy.is_ignored_app(Some(&bundle)) {
+        return;
+    }
+    let store = state.store();
+    if let Ok(Some(item)) = store.get(id) {
+        let _ = store.add_habit(&bundle, places::place_of(item.kind));
+    }
 }
 
 pub fn open(app: &AppHandle, via: Via) {
     let state = app.state::<AppState>();
-    if !state.settings().notch.enabled || state.is_hidden() {
+    let s = state.settings();
+    let mut smart = None;
+    if !s.notch.enabled || state.is_hidden() {
         return;
     }
     let Some(w) = app.get_webview_window("notch") else { return };
@@ -84,6 +147,10 @@ pub fn open(app: &AppHandle, via: Via) {
         let own = std::process::id() as i32;
         if let Some(pid) = platform::frontmost_pid().filter(|p| *p != own) {
             state.shelf.prev_pid.store(pid, Ordering::Relaxed);
+            if matches!(via, Via::Hover | Via::Hotkey | Via::Click | Via::Tray) {
+                // With the keyboard the first key pastes or searches; Notes and Replies start with a form to write in.
+                smart = smart_pocket(&state, &s, pid).filter(|(p, _)| via != Via::Hotkey || !matches!(p.as_str(), "notes" | "replies"));
+            }
         }
         state.shelf.open.store(true, Ordering::Relaxed);
         state.shelf.armed.store(matches!(via, Via::Hover | Via::Drop), Ordering::Relaxed);
@@ -93,7 +160,8 @@ pub fn open(app: &AppHandle, via: Via) {
         platform::activate_self(app);
         let _ = w.set_focus();
     }
-    let _ = app.emit("shelf:open", OpenPayload { via });
+    let (pocket, name) = smart.unzip();
+    let _ = app.emit("shelf:open", OpenPayload { via, pocket, app: name });
 }
 
 /// `restore_focus`: give focus back to the app that was frontmost before the shelf opened.
@@ -156,6 +224,17 @@ struct CardAt {
     y: f64,
 }
 
+/// Where something from another app is held over the shelf.
+#[derive(Serialize, Clone)]
+struct DropAt {
+    x: f64,
+    y: f64,
+    files: bool,
+}
+
+/// How long the UI has to say which pocket something was dropped on.
+const DROP_WAIT: Duration = Duration::from_secs(1);
+
 /// Something is being dragged over, or was dropped on, the open shelf.
 pub fn on_drag(app: &AppHandle, event: &DragDropEvent) {
     let state = app.state::<AppState>();
@@ -173,18 +252,30 @@ pub fn on_drag(app: &AppHandle, event: &DragDropEvent) {
         return;
     }
     match event {
-        DragDropEvent::Enter { .. } => {
-            let _ = app.emit("drop:hover", true);
+        DragDropEvent::Enter { paths, position: p } => {
+            state.shelf.drag_files.store(!paths.is_empty(), Ordering::Relaxed);
+            let _ = app.emit("drop:over", Some(DropAt { x: p.x, y: p.y, files: !paths.is_empty() }));
+        }
+        DragDropEvent::Over { position: p } => {
+            let files = state.shelf.drag_files.load(Ordering::Relaxed);
+            let _ = app.emit("drop:over", Some(DropAt { x: p.x, y: p.y, files }));
         }
         DragDropEvent::Leave => {
-            let _ = app.emit("drop:hover", false);
+            let _ = app.emit("drop:over", None::<DropAt>);
         }
-        DragDropEvent::Drop { paths, .. } => {
-            let _ = app.emit("drop:hover", false);
+        DragDropEvent::Drop { paths, position: p } => {
+            let files = !paths.is_empty();
             let paths = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
             let cap = platform::read_drag(paths, s.history.save_rich_text);
+            *state.shelf.dropped.lock().unwrap() = Some(cap);
+            let _ = app.emit("drop:land", DropAt { x: p.x, y: p.y, files });
             let app = app.clone();
-            thread::spawn(move || crate::ingest::dropped(&app, cap));
+            thread::spawn(move || {
+                thread::sleep(DROP_WAIT);
+                if let Some(cap) = app.state::<AppState>().shelf.take_dropped() {
+                    crate::ingest::dropped(&app, cap, None);
+                }
+            });
         }
         _ => {}
     }

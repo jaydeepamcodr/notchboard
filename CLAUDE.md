@@ -69,7 +69,8 @@ Everything important from it is in this file; the code is the source of truth wh
 - Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
   The same drag can end on a pocket: `shelf::on_drag` reports where our own card is (`card:over`, `card:drop`) and the UI finds the pocket at that point.
 - **Pockets along the bottom** replace the side list (`notch.pockets`, on by default; off brings back the side list and the quick note field).
-  Always there: All, Links, Images, Notes, Replies, each with its own cut. Pinned, Files, Code and collections are in the ⋯ menu and get a pocket while open.
+  The user picks up to 6 pockets and their order (`notch.pocketList`, "c:<id>" = collection; All always stays). Every place has its own cut. The rest is in the ⋯ menu and gets a pocket while open.
+- **Smart pocket** (`notch.smartPocket`): the shelf opens on the pocket used most in the app in front (`places.rs`: habits after 4 uses, a guess by app before that). Within 20 s of a copy it always shows All, and ⌥Space never opens Notes or Replies this way. Habits are counted per app in the `habits` table, and are deleted with the history or when it is switched off.
 
 ---
 
@@ -198,7 +199,8 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `remind.rs` — finds a time in a task ("call bank 5pm", "in 20 min", "tomorrow 9am"), fills `{date}` / `{time}` in replies.
 - `smart.rs` — smart search: type words ("images", "links"), days ("today", "last week"), "pinned"; other words must all match.
 - `transform.rs` — text fixes: `upper lower title json blankLines oneLine`.
-- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`; `user_version` 2 (`remind_at`).
+- `places.rs` — the places of the shelf, and which one to open for an app (`pick`).
+- `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`, `habits`; `user_version` 3 (2 = `remind_at`, 3 = `habits`).
   Saved replies are items of kind `reply` (name in `meta.title`): only in the `replies` filter, never cleaned up or cleared.
   Insert with dedupe (content hash), list with filters/search (search done in Rust over ≤5000 rows), pins with limit + order,
   collections, tasks done, link titles, cleanup (retention + max items; pinned/notes/tasks never auto-removed; expired hidden),
@@ -255,9 +257,9 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
   masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad on top that grows while writing, with buttons for task/pin/tags, saved list below with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `MoreMenu.tsx` (the ⋯ menu: keep open, paste in order, pause, settings; what is on also shows as an icon), `EditCard.tsx` (⌘E, edit before pasting), `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
-  Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
+  Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation and `PocketPicker`),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
-- `windows/onboarding/OnboardingApp.tsx` — 5 steps: Welcome animation → Try it (`copy_text`) → More than copy and paste (drops, reminder demo, replies) → Permissions → Choose features.
+- `windows/onboarding/OnboardingApp.tsx` — 6 steps, shown again from Settings → About: Welcome animation → Try it (`copy_text`) → Pockets (`PocketsStep.tsx`, the real `Pockets` with samples) → More than copy and paste (drops, reminder demo, replies) → Permissions → Choose features.
 
 ---
 
@@ -281,13 +283,14 @@ permissions:  check_permissions → {accessibility, clipboard: granted|ask|denie
               open_system_settings(accessibility|automation|clipboard|files), running_apps
 licence:      license_status, license_activate(key), license_deactivate, open_buy_page
 export:       test_export, export_history(path), import_history(path)
-app:          open_settings(tab?)
+app:          open_settings(tab?), open_welcome
+              drop_into(pocket?) (answers `drop:land`; without an answer the drop is kept as a card after 1 s)
 ```
 Filters: `any` (= all + replies, for search) `all text link image file code notes replies pinned` (`notes` = notes + tasks; `image` also lists single image files).
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
-`reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:hover bool`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
+`reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:over {x,y,files}|null`, `drop:land {x,y,files}`, `card:over {x,y}|null`, `card:drop {x,y}` (window points), and `settings:tab` (to the settings window only).
 
 ---
 
@@ -299,7 +302,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | Section | Settings (default) |
 |---|---|
 | general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark"), tips (true) |
-| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("grid" = two rows \| "row" = large cards), keepOpen (true; shows it in the ⋯ menu), pockets (true) |
+| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("grid" = two rows \| "row" = large cards), keepOpen (true; shows it in the ⋯ menu), pockets (true), pocketList (["all","link","image","notes","replies"], max 6), smartPocket (true) |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true), editBeforePaste (true), dayLabels (true) |
 | capture | enabled (true), inShelf (true; only with pockets off), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |

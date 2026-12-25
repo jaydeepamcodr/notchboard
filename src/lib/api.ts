@@ -94,4 +94,6 @@ export const testExport = () => call<void>("test_export");
 export const exportHistory = (path: string) => call<void>("export_history", { path });
 export const importHistory = (path: string) => call<number>("import_history", { path });
 
+export const dropInto = (pocket?: string) => call<void>("drop_into", { pocket });
+export const openWelcome = () => call<void>("open_welcome");
 export const openSettings = (tab?: string) => call<void>("open_settings", { tab });

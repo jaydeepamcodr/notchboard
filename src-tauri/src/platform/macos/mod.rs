@@ -12,7 +12,7 @@ mod secrets;
 mod thumbs;
 mod window;
 
-pub use apps::{activate_pid, activate_self, app_icon, frontmost_is_fullscreen, frontmost_pid, is_self_active, running_apps};
+pub use apps::{activate_pid, activate_self, app_icon, app_of, frontmost_is_fullscreen, frontmost_pid, is_self_active, running_apps};
 pub use clipboard::{
     change_count, clipboard_access, read_drag, restore_clipboard, schedule_clear, snapshot_clipboard, start_clipboard_monitor,
     write_clipboard,

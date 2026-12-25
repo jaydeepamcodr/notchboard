@@ -13,6 +13,9 @@ export type Shown = ConfirmPayload & { id: number };
 export interface ShelfOpen {
   via: OpenVia;
   count: number;
+  /** Opened on this pocket because of the app in front. */
+  pocket?: string;
+  app?: string;
 }
 
 const SENSITIVE_EXTRA_MS = 1000;
@@ -41,9 +44,9 @@ export default function NotchApp() {
     [durationMs],
   );
 
-  const openShelf = useCallback((via: OpenVia) => {
+  const openShelf = useCallback((via: OpenVia, pocket?: string | null, app?: string | null) => {
     opens.current += 1;
-    setShelf({ via, count: opens.current });
+    setShelf({ via, count: opens.current, pocket: pocket ?? undefined, app: app ?? undefined });
     setBadge(0);
   }, []);
 
@@ -53,7 +56,7 @@ export default function NotchApp() {
     return subscribeAll([
       onConfirm(show),
       onGeometry(setGeometry),
-      onShelfOpen((p) => openShelf(p.via)),
+      onShelfOpen((p) => openShelf(p.via, p.pocket, p.app)),
       onShelfClose(() => setShelf(null)),
       onFullscreen(setHidden),
       onReminder(setReminder),

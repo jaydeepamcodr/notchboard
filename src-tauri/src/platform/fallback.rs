@@ -64,6 +64,10 @@ pub fn frontmost_pid() -> Option<i32> {
     None
 }
 
+pub fn app_of(_pid: i32) -> Option<(String, String)> {
+    None
+}
+
 pub fn is_self_active() -> bool {
     true
 }

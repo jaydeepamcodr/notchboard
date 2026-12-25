@@ -195,6 +195,7 @@ pub struct Counts {
     pub image: usize,
     pub file: usize,
     pub code: usize,
+    pub color: usize,
     pub pinned: usize,
     /// Tasks that are not done yet.
     pub todo: usize,
@@ -419,6 +420,14 @@ impl Store {
         if version < 2 {
             self.conn.execute_batch("BEGIN; ALTER TABLE items ADD COLUMN remind_at INTEGER; PRAGMA user_version = 2; COMMIT;")?;
         }
+        if version < 3 {
+            self.conn.execute_batch(
+                "BEGIN;
+                CREATE TABLE IF NOT EXISTS habits (bundle TEXT NOT NULL, place TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (bundle, place));
+                PRAGMA user_version = 3;
+                COMMIT;",
+            )?;
+        }
         // A cleared history waits here for Undo, in memory only.
         self.conn.execute_batch("CREATE TEMP TABLE cleared AS SELECT * FROM items WHERE 0")?;
         Ok(())
@@ -638,6 +647,7 @@ impl Store {
                 "link" => c.link += 1,
                 "image" => c.image += 1,
                 "code" => c.code += 1,
+                "color" => c.color += 1,
                 "task" if !r.get::<_, bool>(3)? => c.todo += 1,
                 "file" => {
                     c.file += 1;
@@ -1010,8 +1020,34 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(&format!("INSERT INTO cleared SELECT * FROM items WHERE {which}"), [])?;
         let n = tx.execute(&format!("DELETE FROM items WHERE {which}"), [])?;
+        tx.execute("DELETE FROM habits", [])?;
         tx.commit()?;
         Ok(n)
+    }
+
+    /// Remember that something from `place` was used in an app. Old habits fade, so a new one can take over.
+    pub fn add_habit(&self, bundle: &str, place: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO habits (bundle, place, n) VALUES (?1, ?2, 1) ON CONFLICT (bundle, place) DO UPDATE SET n = n + 1",
+            params![bundle, place],
+        )?;
+        let total: u32 = self.conn.query_row("SELECT SUM(n) FROM habits WHERE bundle = ?1", params![bundle], |r| r.get(0))?;
+        if total > 20 {
+            self.conn.execute("UPDATE habits SET n = n / 2 WHERE bundle = ?1", params![bundle])?;
+            self.conn.execute("DELETE FROM habits WHERE n = 0", [])?;
+        }
+        Ok(())
+    }
+
+    pub fn habits(&self, bundle: &str) -> Result<Vec<(String, u32)>> {
+        let mut stmt = self.conn.prepare("SELECT place, n FROM habits WHERE bundle = ?1")?;
+        let rows = stmt.query_map(params![bundle], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn forget_habits(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM habits", [])?;
+        Ok(())
     }
 
     pub fn undo_clear(&self, now: i64) -> Result<usize> {
@@ -1292,6 +1328,20 @@ mod tests {
         assert_eq!(s.get(&id).unwrap().unwrap().snippet, "43 Hill Road");
         assert_eq!(s.count_replies().unwrap(), 1);
         assert!(s.latest_id(10).unwrap().is_none());
+    }
+
+    #[test]
+    fn habits_are_counted_faded_and_cleared() {
+        let (s, _t) = store();
+        for _ in 0..20 {
+            s.add_habit("app", "link").unwrap();
+        }
+        assert_eq!(s.habits("app").unwrap(), [("link".to_string(), 20)]);
+        s.add_habit("app", "image").unwrap();
+        assert_eq!(s.habits("app").unwrap(), [("link".to_string(), 10)]);
+        assert!(s.habits("other").unwrap().is_empty());
+        s.clear(true).unwrap();
+        assert!(s.habits("app").unwrap().is_empty());
     }
 
     #[test]

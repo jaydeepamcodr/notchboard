@@ -195,6 +195,7 @@ pub fn copy_item(app: AppHandle, state: State<'_, AppState>, id: String, plain: 
     if !ingest::write_item(&app, &id, plain.unwrap_or(false))? {
         return Err("Item no longer exists".into());
     }
+    shelf::learn(&app, &id);
     if state.settings().history.close_shelf_on_copy {
         shelf::finish(&app, true);
     }
@@ -252,6 +253,7 @@ fn paste_after(app: &AppHandle, put_back: bool, write: impl FnOnce() -> Res<()>)
 
 #[tauri::command]
 pub fn paste_item(app: AppHandle, id: String, plain: Option<bool>) -> Res<()> {
+    shelf::learn(&app, &id);
     paste(&app, &id, plain.unwrap_or(false), true)
 }
 
@@ -570,6 +572,43 @@ pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) ->
     state.store().get(&id).map_err(err)
 }
 
+/// Text dropped on the Note, Task or Reply pocket.
+pub fn keep_text(app: &AppHandle, pocket: &str, text: String) -> Res<()> {
+    if pocket != "toReply" {
+        let note = NoteInput { id: None, task: pocket == "toTask", text, tags: vec![], pinned: false, restore: false, done: false, remind_at: None };
+        return save_note(app.clone(), app.state(), note).map(|_| ());
+    }
+    let preview = notchboard_core::text::preview(&text, 40);
+    save_reply(app.clone(), app.state(), ReplyInput { id: None, name: String::new(), text })
+        .map_err(|e| if e == "reply_limit" { format!("Free keeps {FREE_MAX_REPLIES} replies") } else { e })?;
+    let s = app.state::<AppState>().settings();
+    ingest::emit_confirm(app, &s, confirm::simple(ConfirmKind::Text, "Saved to Replies", Some(preview)));
+    Ok(())
+}
+
+/// A new card dropped on Pin or on a collection. Returns what to tell the user; the card is kept either way.
+pub fn put_in(app: &AppHandle, pocket: &str, id: &str) -> Res<String> {
+    if pocket == "pin" {
+        return match pin_item(app.clone(), app.state(), id.into(), true) {
+            Err(e) if e == "pin_limit" => Err(format!("Kept, but free keeps {FREE_MAX_PINS} pins")),
+            r => r.map(|_| "Pinned".into()),
+        };
+    }
+    let Some(c) = pocket.strip_prefix("c:") else { return Ok("Kept in your pocket".into()) };
+    let state = app.state::<AppState>();
+    let name = state.store().collections().map_err(err)?.into_iter().find(|x| x.id == c).map(|x| x.name).ok_or("Kept in your pocket")?;
+    set_collection(app.clone(), app.state(), id.into(), Some(c.into())).map_err(|_| "Kept in your pocket".to_string())?;
+    Ok(format!("Added to {name}"))
+}
+
+/// Which pocket the last drop landed on.
+#[tauri::command]
+pub fn drop_into(app: AppHandle, state: State<'_, AppState>, pocket: Option<String>) {
+    if let Some(cap) = state.shelf.take_dropped() {
+        thread::spawn(move || ingest::dropped(&app, cap, pocket.as_deref()));
+    }
+}
+
 // ---------- reminders ----------
 
 #[derive(Serialize)]
@@ -768,6 +807,12 @@ pub fn save_collection(app: AppHandle, state: State<'_, AppState>, collection: C
 #[tauri::command]
 pub fn delete_collection(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
     state.store().delete_collection(&id).map_err(err)?;
+    let mut s = state.settings();
+    let pocket = format!("c:{id}");
+    if s.notch.pocket_list.contains(&pocket) {
+        s.notch.pocket_list.retain(|p| *p != pocket);
+        crate::settings::update(&app, s)?;
+    }
     let _ = app.emit("collections:changed", ());
     let _ = app.emit("items:changed", ());
     Ok(())
@@ -1040,4 +1085,9 @@ pub fn import_history(app: AppHandle, state: State<'_, AppState>, path: String) 
 pub fn open_settings(app: AppHandle, tab: Option<String>) {
     shelf::close(&app, false);
     crate::windows::open_settings(&app, tab.as_deref());
+}
+
+#[tauri::command]
+pub fn open_welcome(app: AppHandle) {
+    crate::windows::open_onboarding(&app);
 }

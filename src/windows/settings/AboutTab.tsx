@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
 import type { AppInfo } from "../../lib/types";
-import { Row, Section } from "./controls";
+import { Button, Row, Section } from "./controls";
 
 export default function AboutTab() {
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -29,6 +29,9 @@ export default function AboutTab() {
       </Section>
 
       <Section title="Help">
+        <Row label="Welcome tour" hint="A quick look at what Notchboard can do.">
+          <Button onClick={() => void api.openWelcome()}>Show again</Button>
+        </Row>
         <Row label="Support" hint="support@notchboard.app" />
         <Row label="Built with" hint="Tauri, React, SQLite and open-source Rust crates. Thank you to their authors." />
       </Section>
