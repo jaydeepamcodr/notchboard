@@ -1,5 +1,6 @@
 //! Stand-ins so the app compiles and the UI can be developed on non-macOS machines.
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use notchboard_core::types::{Geometry, RawClip};
@@ -74,6 +75,18 @@ pub fn activate_pid(_pid: i32) -> bool {
 }
 
 pub fn file_thumbnail(_path: &str, _size: f64) -> Option<(Vec<u8>, bool)> {
+    None
+}
+
+pub fn added_at(_path: &Path) -> Option<i64> {
+    None
+}
+
+pub fn is_screenshot(_path: &Path) -> bool {
+    false
+}
+
+pub fn screenshot_dir() -> Option<PathBuf> {
     None
 }
 

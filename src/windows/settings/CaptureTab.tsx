@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import * as api from "../../lib/api";
 import { shortcutLabel } from "../../lib/format";
@@ -9,14 +9,8 @@ import type { TabProps } from "./types";
 export default function CaptureTab({ s, update, pro }: TabProps) {
   const c = s.capture;
   const off = !c.enabled;
-  const [hasToken, setHasToken] = useState(false);
-  const [token, setToken] = useState("");
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
-
-  useEffect(() => {
-    api.hasNotionToken().then(setHasToken);
-  }, []);
 
   async function pickMarkdown() {
     if (!isTauri) return;
@@ -62,7 +56,6 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
               { value: "notes", label: "Apple Notes" },
               { value: "reminders", label: "Reminders" },
               { value: "markdown", label: "Markdown file" },
-              { value: "notion", label: "Notion" },
             ]}
             onChange={(v) => update((d) => void (d.capture.export = v))}
           />
@@ -80,35 +73,6 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
             <TextInput value={c.markdownPath} onCommit={(v) => update((d) => void (d.capture.markdownPath = v))} />
             <Button onClick={() => void pickMarkdown()}>Choose…</Button>
           </Row>
-        )}
-        {pro && c.export === "notion" && (
-          <>
-            <Row
-              label="Integration token"
-              hint={hasToken ? "Saved in your Keychain. Enter a new one to replace it, or clear it." : "Create an internal integration at notion.so/my-integrations and share the database with it."}
-            >
-              <input
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder={hasToken ? "••••••••" : "secret_…"}
-                className="w-48 rounded-md border border-black/10 bg-white px-2 py-1 text-[12px] outline-none dark:border-white/10 dark:bg-white/10"
-              />
-              <Button
-                onClick={() =>
-                  void api.setNotionToken(token).then(() => {
-                    setToken("");
-                    return api.hasNotionToken().then(setHasToken);
-                  })
-                }
-              >
-                {token ? "Save" : "Clear"}
-              </Button>
-            </Row>
-            <Row label="Database ID" hint="The 32-character ID from the database link. Needs a title column; “Tags” and “Type” columns are filled if present.">
-              <TextInput value={c.notionDatabaseId} placeholder="a1b2c3…" onCommit={(v) => update((d) => void (d.capture.notionDatabaseId = v))} />
-            </Row>
-          </>
         )}
         {pro && c.export !== "none" && (
           <Row label="Test" hint={test && <span className={test.ok ? "text-green-600" : "text-red-500"}>{test.text}</span>}>

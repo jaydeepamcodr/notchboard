@@ -51,11 +51,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let clear = MenuItem::with_id(app, "clear", "Clear History…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
-    let updates = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Notchboard", true, Some("CmdOrCtrl+Q"))?;
     let sep = || PredefinedMenuItem::separator(app);
 
-    let menu = Menu::with_items(app, &[&open, &capture, &sep()?, &pause, &sep()?, &recent, &clear, &sep()?, &settings, &updates])?;
+    let menu = Menu::with_items(app, &[&open, &capture, &sep()?, &pause, &sep()?, &recent, &clear, &sep()?, &settings])?;
     if !pro {
         menu.append(&MenuItem::with_id(app, "pro", "Unlock Pro…", true, None::<&str>)?)?;
     }
@@ -79,7 +78,6 @@ fn on_menu(app: &AppHandle, id: &str) {
         "pause" => toggle_pause(app),
         "clear" => confirm_clear(app),
         "settings" => crate::windows::open_settings(app, None),
-        "updates" => crate::windows::open_settings(app, Some("about")),
         "pro" => crate::windows::open_settings(app, Some("pro")),
         "quit" => app.exit(0),
         other => {

@@ -115,7 +115,6 @@ pub async fn activate(app: &AppHandle, key: &str) -> Result<LicenseStatus, Strin
 fn turn_on_pro_defaults(app: &AppHandle) {
     let state = app.state::<AppState>();
     let mut s = state.settings();
-    s.history.search = true;
     s.history.collections = true;
     if s.history.max_items == notchboard_core::settings::FREE_MAX_ITEMS {
         s.history.max_items = 500;

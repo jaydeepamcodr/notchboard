@@ -4,6 +4,7 @@
 mod apps;
 mod clipboard;
 mod feedback;
+mod files;
 mod geometry;
 mod input;
 mod ocr;
@@ -17,6 +18,7 @@ pub use clipboard::{
     write_clipboard,
 };
 pub use feedback::feedback;
+pub use files::{added_at, is_screenshot, screenshot_dir};
 pub use geometry::{compute_geometry, drag_state, mouse_location};
 pub use input::{can_post_events, post_cmd_v, request_post_events, wait_for_modifiers};
 pub use ocr::recognize_text;

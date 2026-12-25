@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const FREE_MAX_ITEMS: u32 = 10;
+pub const FREE_MAX_ITEMS: u32 = 50;
 pub const FREE_MAX_PINS: u32 = 3;
 pub const FREE_MAX_REPLIES: u32 = 3;
 pub const FREE_MAX_REMINDERS: u32 = 3;
@@ -32,7 +32,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             general: General::default(),
             notch: Notch::default(),
             confirm: Confirm::default(),
@@ -53,7 +53,6 @@ pub struct General {
     pub sounds: bool,
     pub haptics: bool,
     pub appearance: String,
-    pub auto_check_updates: bool,
 }
 
 impl Default for General {
@@ -64,7 +63,6 @@ impl Default for General {
             sounds: false,
             haptics: true,
             appearance: "system".into(),
-            auto_check_updates: true,
         }
     }
 }
@@ -156,6 +154,8 @@ pub struct History {
     pub queue: bool,
     pub text_fixes: bool,
     pub restore_clipboard: bool,
+    pub click_pastes: bool,
+    pub latest_files: bool,
 }
 
 impl Default for History {
@@ -183,6 +183,8 @@ impl Default for History {
             queue: true,
             text_fixes: true,
             restore_clipboard: false,
+            click_pastes: true,
+            latest_files: true,
         }
     }
 }
@@ -196,7 +198,6 @@ pub struct Capture {
     pub prefixes: bool,
     pub export: String,
     pub markdown_path: String,
-    pub notion_database_id: String,
     pub reminders_list: String,
     pub copy_after_capture: bool,
     pub reminders: bool,
@@ -212,7 +213,6 @@ impl Default for Capture {
             prefixes: true,
             export: "none".into(),
             markdown_path: "~/Documents/Notchboard.md".into(),
-            notion_database_id: String::new(),
             reminders_list: String::new(),
             copy_after_capture: false,
             reminders: true,
@@ -349,6 +349,9 @@ impl Settings {
         if !DURATIONS_CLEAR.contains(&self.privacy.auto_clear_sec) {
             self.privacy.auto_clear_sec = 30;
         }
+        if !matches!(self.capture.export.as_str(), "none" | "notes" | "reminders" | "markdown") {
+            self.capture.export = "none".into();
+        }
         self.privacy.masked_expiry_sec = self.privacy.masked_expiry_sec.clamp(10, 3600);
 
         if !pro {
@@ -368,7 +371,6 @@ impl Settings {
             h.keep_original_images = false;
             h.save_rich_text = false;
             h.collections = false;
-            h.search = false;
             h.number_paste = false;
             h.plain_text_default = false;
             h.clean_urls = false;
@@ -385,7 +387,14 @@ impl Settings {
             if out.notch.accent_color == "#0A84FF" {
                 out.notch.accent_color = Settings::default().notch.accent_color;
             }
-            out.version = 2;
+        }
+        if out.version < 3 {
+            // The free plan used to be 10 items without search.
+            if out.history.max_items == 10 {
+                out.history.max_items = FREE_MAX_ITEMS;
+                out.history.search = true;
+            }
+            out.version = 3;
         }
         out
     }
@@ -399,11 +408,28 @@ mod tests {
     fn old_default_accent_becomes_brand() {
         let old = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#0A84FF"}}"##);
         assert_eq!(old.notch.accent_color, "#FFB224");
-        assert_eq!(old.version, 2);
+        assert_eq!(old.version, 3);
         let custom = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#30D158"}}"##);
         assert_eq!(custom.notch.accent_color, "#30D158");
         let chosen = Settings::from_json(r##"{"version":2,"notch":{"accentColor":"#0A84FF"}}"##);
         assert_eq!(chosen.notch.accent_color, "#0A84FF");
+    }
+
+    #[test]
+    fn old_free_plan_gets_the_new_limits() {
+        let old = Settings::from_json(r#"{"version":2,"history":{"maxItems":10,"search":false}}"#);
+        assert_eq!((old.history.max_items, old.history.search), (FREE_MAX_ITEMS, true));
+        let pro = Settings::from_json(r#"{"version":2,"history":{"maxItems":500,"search":false}}"#);
+        assert_eq!((pro.history.max_items, pro.history.search), (500, false));
+        let chosen = Settings::from_json(r#"{"version":3,"history":{"maxItems":10}}"#);
+        assert_eq!(chosen.history.max_items, 10);
+    }
+
+    #[test]
+    fn removed_export_targets_fall_back() {
+        let mut s = Settings::from_json(r#"{"capture":{"export":"notion","notionDatabaseId":"x"}}"#);
+        s.clamp(true);
+        assert_eq!(s.capture.export, "none");
     }
 
     #[test]
@@ -447,12 +473,12 @@ mod tests {
         s.history.max_items = 0;
         s.history.search = true;
         s.notch.theme = "glass".into();
-        s.capture.export = "notion".into();
+        s.capture.export = "markdown".into();
         s.confirm.duration_ms = 10;
         s.privacy.auto_clear_sec = 7;
         s.clamp(false);
         assert_eq!(s.history.max_items, FREE_MAX_ITEMS);
-        assert!(!s.history.search);
+        assert!(s.history.search);
         assert_eq!(s.notch.theme, "dark");
         assert_eq!(s.capture.export, "none");
         assert_eq!(s.confirm.duration_ms, 800);

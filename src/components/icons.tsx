@@ -188,6 +188,11 @@ export const PasteIn = (p: P) => (
     <path d="M8 6.75v4.25M6.25 9.4 8 11.1l1.75-1.7" />
   </svg>
 );
+export const Inbox = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M8 1.75v6.5M5.5 6 8 8.5 10.5 6M2 9.5h3l1 1.75h4L11 9.5h3v3.25c0 .7-.55 1.25-1.25 1.25h-9.5C2.55 14 2 13.45 2 12.75Z" />
+  </svg>
+);
 export const Bell = (p: P) => (
   <svg {...line(p)}>
     <path d="M4 6.75a4 4 0 0 1 8 0c0 3 1.25 4 1.25 4H2.75S4 9.75 4 6.75ZM6.6 13.25a1.5 1.5 0 0 0 2.8 0" />

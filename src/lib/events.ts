@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as bus from "./bus";
 import { isTauri } from "./tauri";
-import type { ConfirmPayload, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings, UpdateInfo } from "./types";
+import type { ConfirmPayload, Geometry, LicenseStatus, OpenVia, QueueState, Reminder, Settings } from "./types";
 
 function sub<T>(name: string, cb: (p: T) => void): Promise<UnlistenFn> {
   if (!isTauri) return Promise.resolve(bus.on(name, (p) => cb(p as T)));
@@ -22,7 +22,6 @@ export const onFullscreen = (cb: (hidden: boolean) => void) => sub("fullscreen:c
 export const onLicense = (cb: (s: LicenseStatus) => void) => sub("license:changed", cb);
 export const onSettingsTab = (cb: (tab: string) => void) => sub("settings:tab", cb);
 export const onShortcutErrors = (cb: (e: string[]) => void) => sub("shortcuts:errors", cb);
-export const onUpdateAvailable = (cb: (u: UpdateInfo) => void) => sub("update:available", cb);
 
 /** Subscribe to several events and return one cleanup function (for useEffect). */
 export function subscribeAll(subs: Promise<UnlistenFn>[]): () => void {

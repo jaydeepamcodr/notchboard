@@ -19,12 +19,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::ingest;
+use crate::latest::{self, LatestFiles};
 use crate::platform;
 use crate::queue::{self, QueueView};
 use crate::reminders::{self, Reminder};
 use crate::shelf;
 use crate::state::AppState;
-use crate::updater::UpdateInfo;
 
 type Res<T> = Result<T, String>;
 
@@ -128,7 +128,6 @@ pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>, choices: On
 pub fn get_items(state: State<'_, AppState>, query: ListQuery) -> Res<Vec<Item>> {
     let mut q = query;
     if !state.is_pro() {
-        q.query = None;
         q.collection_id = None;
     }
     state.store().list(&q, now_ms()).map_err(err)
@@ -182,6 +181,22 @@ pub fn copy_item(app: AppHandle, state: State<'_, AppState>, id: String, plain: 
         shelf::close(&app, true);
     }
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn latest_files(state: State<'_, AppState>) -> Res<LatestFiles> {
+    if !state.settings().history.latest_files {
+        return Ok(LatestFiles::default());
+    }
+    Ok(latest::find())
+}
+
+/// Make a card of the last screenshot or download.
+#[tauri::command(async)]
+pub fn keep_latest(app: AppHandle, state: State<'_, AppState>, path: String) -> Res<Item> {
+    let source = latest::source_of(&path).ok_or("That file was moved or deleted")?;
+    let id = ingest::keep_file(&app, path, source)?;
+    state.store().get(&id).map_err(err)?.ok_or("Couldn't keep that file".into())
 }
 
 /// `put_back`: return the user's own last copy to the clipboard afterwards, when that is turned on.
@@ -871,6 +886,7 @@ pub fn open_system_settings(app: AppHandle, pane: String) -> Res<()> {
         "accessibility" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         "automation" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
         "clipboard" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard",
+        "files" => "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
         _ => "x-apple.systempreferences:com.apple.preference.security",
     };
     app.opener().open_url(url, None::<&str>).map_err(err)
@@ -915,22 +931,6 @@ pub fn open_buy_page(app: AppHandle) -> Res<()> {
 // ---------- capture export ----------
 
 #[tauri::command]
-pub fn set_notion_token(token: String) -> Res<()> {
-    let t = token.trim();
-    if t.is_empty() {
-        platform::secret_delete(crate::export::NOTION_ACCOUNT);
-        Ok(())
-    } else {
-        platform::secret_set(crate::export::NOTION_ACCOUNT, t.as_bytes())
-    }
-}
-
-#[tauri::command]
-pub fn has_notion_token() -> bool {
-    platform::secret_get(crate::export::NOTION_ACCOUNT).is_some()
-}
-
-#[tauri::command]
 pub async fn test_export(app: AppHandle) -> Res<()> {
     let state = app.state::<AppState>();
     if !state.is_pro() {
@@ -963,20 +963,10 @@ pub fn import_history(app: AppHandle, state: State<'_, AppState>, path: String) 
     Ok(n)
 }
 
-// ---------- windows & updates ----------
+// ---------- windows ----------
 
 #[tauri::command]
 pub fn open_settings(app: AppHandle, tab: Option<String>) {
     shelf::close(&app, false);
     crate::windows::open_settings(&app, tab.as_deref());
-}
-
-#[tauri::command]
-pub async fn check_update(app: AppHandle) -> Res<UpdateInfo> {
-    crate::updater::check(&app).await
-}
-
-#[tauri::command]
-pub async fn install_update(app: AppHandle) -> Res<()> {
-    crate::updater::install(&app).await
 }

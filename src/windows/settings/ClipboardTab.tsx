@@ -52,9 +52,9 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
     <>
       <Section title="History">
         <SwitchRow label="Keep a clipboard history" hint="When off, copies are still confirmed but nothing is saved." checked={h.enabled} onChange={(v) => update((d) => void (d.history.enabled = v))} />
-        <Row label="Keep up to" pro locked={!pro} disabled={off} hint={pro ? undefined : "Free keeps the last 10 items."}>
+        <Row label="Keep up to" pro locked={!pro} disabled={off} hint={pro ? undefined : "Free keeps the last 50 items."}>
           <Select
-            value={pro ? h.maxItems : 10}
+            value={h.maxItems}
             disabled={off || !pro}
             options={SIZES.map((n) => ({ value: n, label: n === 0 ? "Unlimited" : `${n} items` }))}
             onChange={(v) => update((d) => void (d.history.maxItems = v))}
@@ -72,18 +72,30 @@ export default function ClipboardTab({ s, update, pro, perms }: TabProps & { per
 
       <Section title="Organise">
         <SwitchRow label="Pins" hint={pro ? undefined : "Free keeps up to 3 pins."} checked={h.pinsEnabled} disabled={off} onChange={(v) => update((d) => void (d.history.pinsEnabled = v))} />
-        <SwitchRow label="Search" pro locked={!pro} checked={h.search} disabled={off} onChange={(v) => update((d) => void (d.history.search = v))} />
+        <SwitchRow label="Search" hint="Start typing in the shelf. “images today” and “safari links” work too." checked={h.search} disabled={off} onChange={(v) => update((d) => void (d.history.search = v))} />
         <SwitchRow label="Collections" hint="Group items, e.g. per client. Capture with #name adds to a collection." pro locked={!pro} checked={h.collections} disabled={off} onChange={(v) => update((d) => void (d.history.collections = v))} />
         {pro && h.collections && !off && <Collections />}
       </Section>
 
       <Section title="Tools">
+        <SwitchRow label="Last screenshot and download" hint="A button in the shelf to paste or keep them. macOS asks once before Notchboard can look in the folders." checked={h.latestFiles} disabled={off} onChange={(v) => update((d) => void (d.history.latestFiles = v))} />
         <SwitchRow label="Saved replies" hint={`Keep text you use often and paste it with one click.${pro ? "" : " Free keeps 3."}`} checked={h.replies} disabled={off} onChange={(v) => update((d) => void (d.history.replies = v))} />
         <SwitchRow label="Copy text from images" hint="Reads the words in a screenshot or photo. Nothing leaves your Mac." pro locked={!pro} checked={h.imageText} disabled={off} onChange={(v) => update((d) => void (d.history.imageText = v))} />
         <SwitchRow label="Fix Text menu" hint="Right-click a card to change capitals, join lines or tidy JSON." pro locked={!pro} checked={h.textFixes} disabled={off} onChange={(v) => update((d) => void (d.history.textFixes = v))} />
       </Section>
 
       <Section title="Pasting">
+        <Row label="Clicking a card" hint={`Hold ⌘ while you click to ${h.clickPastes ? "only copy" : "paste"} instead. ↩ does the same as a click.`} disabled={off}>
+          <Select
+            value={h.clickPastes ? "paste" : "copy"}
+            disabled={off}
+            options={[
+              { value: "paste", label: "Pastes it" },
+              { value: "copy", label: "Copies it" },
+            ]}
+            onChange={(v) => update((d) => void (d.history.clickPastes = v === "paste"))}
+          />
+        </Row>
         <SwitchRow
           label="Paste the first nine items with ⌘1–9"
           hint={

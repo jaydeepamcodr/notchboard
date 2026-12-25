@@ -5,7 +5,7 @@ import type {
   Counts,
   FileThumb,
   AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, QueueState,
-  Reminder, RunningApp, Settings, TextFix, UpdateInfo,
+  LatestFiles, Reminder, RunningApp, Settings, TextFix,
 } from "./types";
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -58,6 +58,9 @@ export const getCollections = () => call<Collection[]>("get_collections");
 export const saveCollection = (collection: Collection) => call<Collection>("save_collection", { collection });
 export const deleteCollection = (id: string) => call<void>("delete_collection", { id });
 
+export const latestFiles = () => call<LatestFiles>("latest_files");
+export const keepLatest = (path: string) => call<Item>("keep_latest", { path });
+
 export const prepareDrag = (id: string) => call<DragPayload>("prepare_drag", { id });
 export const openLink = (id: string) => call<void>("open_link", { id });
 export const copyFilePath = (id: string) => call<void>("copy_file_path", { id });
@@ -72,7 +75,7 @@ export const shortcutErrors = () => call<string[]>("shortcut_errors");
 
 export const checkPermissions = () => call<Permissions>("check_permissions");
 export const requestAccessibility = () => call<boolean>("request_accessibility");
-export const openSystemSettings = (pane: "accessibility" | "automation" | "clipboard") => call<void>("open_system_settings", { pane });
+export const openSystemSettings = (pane: "accessibility" | "automation" | "clipboard" | "files") => call<void>("open_system_settings", { pane });
 export const runningApps = () => call<RunningApp[]>("running_apps");
 
 export const licenseStatus = () => call<LicenseStatus>("license_status");
@@ -80,12 +83,8 @@ export const licenseActivate = (key: string) => call<LicenseStatus>("license_act
 export const licenseDeactivate = () => call<LicenseStatus>("license_deactivate");
 export const openBuyPage = () => call<void>("open_buy_page");
 
-export const setNotionToken = (token: string) => call<void>("set_notion_token", { token });
-export const hasNotionToken = () => call<boolean>("has_notion_token");
 export const testExport = () => call<void>("test_export");
 export const exportHistory = (path: string) => call<void>("export_history", { path });
 export const importHistory = (path: string) => call<number>("import_history", { path });
 
 export const openSettings = (tab?: string) => call<void>("open_settings", { tab });
-export const checkUpdate = () => call<UpdateInfo>("check_update");
-export const installUpdate = () => call<void>("install_update");

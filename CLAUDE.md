@@ -13,7 +13,7 @@ Read it fully before changing code.
   Show a short diff summary before a commit. Never force-push.
 - Keep diffs minimal: don't refactor or reformat code the task doesn't need. Match the existing code style.
 - Don't add comments or docblocks unless asked (the code has a few short `///` doc lines; keep that level).
-- Never print or commit secrets (licence keys, Notion tokens, signing keys, `.env` values).
+- Never print or commit secrets (licence keys, signing keys, `.env` values).
 - Write to him in plain, short English. He often writes in quick, typo-heavy messages: read for intent.
 - Current state of git: `git init -b main` was run, **nothing is committed yet**. The first commit is his decision.
 
@@ -27,10 +27,10 @@ Three features merged into one panel:
 1. **Copy confirmation** — every time you copy, the notch briefly drops down: `✓ Link copied · github.com`.
    Sensitive copies show `🔒 Sensitive copied · clears in 30s` with a live countdown.
 2. **Clipboard shelf** — hover over the notch (or press a shortcut) and it expands to a 600×280 shelf with your
-   recent copies as cards (text, link, image, file, colour, code, note, task). Click to copy, ⌘-click / ⌘↩ to paste
-   into the previous app, drag a card out into any app, right-click for more.
+   recent copies as cards (text, link, image, file, colour, code, note, task). Click to paste
+   into the previous app, ⌘-click to only copy (switchable), drag a card out into any app, right-click for more.
 3. **Quick capture** — a note field at the top of the shelf (and a global shortcut). `t buy milk` makes a task,
-   `#tag` tags it, `!` at the end pins it. Pro users can also send captures to Apple Notes, Reminders, a Markdown file or Notion.
+   `#tag` tags it, `!` at the end pins it. Pro users can also send captures to Apple Notes, Reminders or a Markdown file.
 
 Every feature has its own on/off switch in Settings.
 
@@ -102,7 +102,7 @@ npm run dev                                  # browser-only preview at http://lo
 - Data folder: `~/Library/Application Support/com.notchboard.app/` → `settings.json`, `notchboard.db`, `images/`, `thumbs/`, `rich/`, `text/`.
   To reset to first launch: quit the app and delete that folder (ask Jaydeep first — it deletes his history).
 - Caches: `~/Library/Caches/com.notchboard.app/` (`drag/` temp files, cleared on launch).
-- Keychain items: service is the app, accounts `license`, `history-key`, `notion-token`.
+- Keychain items: service is the app, accounts `license`, `history-key`.
 - Logs: Rust `log::` macros; run from the terminal to see them.
 
 ### First-run test plan (do this with Jaydeep)
@@ -129,7 +129,7 @@ React UI (WKWebView)  ──invoke()──►  Tauri commands (src-tauri/src/com
         └──────── events (emit) ◄───────────┤
                                             ▼
                          app layer (state, ingest, shelf, notch, settings, tray, shortcuts,
-                                    license, export, updater, links, windows)
+                                    license, export, latest, links, windows)
                                             │
                      ┌──────────────────────┴───────────────────────┐
                      ▼                                              ▼
@@ -151,14 +151,14 @@ Activation policy is `Accessory` (no Dock icon). `Info.plist` has `LSUIElement`.
 Single-instance plugin: launching the app again opens Settings (needed when the menu bar icon is hidden).
 
 ### Startup sequence (`lib.rs::run` → `setup`)
-1. Plugins: single-instance, autostart (LaunchAgent), global-shortcut (handler → `shortcuts::handle`), dialog, opener, updater, drag.
+1. Plugins: single-instance, autostart (LaunchAgent), global-shortcut (handler → `shortcuts::handle`), dialog, opener, drag.
 2. Activation policy Accessory; resolve config/data/cache dirs; clear `cache/drag`.
 3. Load licence record from Keychain → compute `pro` (or dev override) → load + clamp settings → open Store.
 4. `app.manage(AppState { … })`.
 5. `settings::init_encryption` (load key, match the setting), `tray::create`.
 6. Notch window: `platform::setup_notch_window` (level, collection behaviour), click-through on.
 7. `notch::place` + `notch::watch` (geometry every 1 s, fullscreen check), `shelf::watch_hover`, `platform::start_clipboard_monitor`.
-8. `shortcuts::register_all`, `settings::apply`, hourly cleanup thread, `license::revalidate_if_needed`, `updater::auto_check`.
+8. `shortcuts::register_all`, `settings::apply`, hourly cleanup thread, `license::revalidate_if_needed`.
 9. Onboarding window if not done.
 `on_window_event`: notch window loses focus → `shelf::on_blur` (closes unless the UI is "interactive").
 
@@ -179,7 +179,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `text.rs` — whitespace collapse, middle-truncate by grapheme, preview, counts.
 - `urlclean.rs` — strip `utm_*`, fbclid, gclid… (Pro "clean links").
 - `settings.rs` — the full `Settings` struct (serde camelCase, every field defaulted), `clamp(pro)` (ranges + resets Pro-only
-  values when not Pro), `FREE_MAX_ITEMS = 10`, `FREE_MAX_PINS = 3`, `FREE_MAX_REPLIES = 3`, `FREE_MAX_REMINDERS = 3`, password-manager bundle list, `is_ignored_app`.
+  values when not Pro), `FREE_MAX_ITEMS = 50`, `FREE_MAX_PINS = 3`, `FREE_MAX_REPLIES = 3`, `FREE_MAX_REMINDERS = 3`, password-manager bundle list, `is_ignored_app`.
 - `sensitive.rs` — concealed pasteboard types (password managers), `detect()`: private keys, API keys (Stripe `sk_/rk_live|test`,
   AWS `AKIA…`, GitHub `ghp_/github_pat_`, Slack `xox?-`, Google `AIza…`, OpenAI/Anthropic `sk-proj-` / `sk-ant-…`), JWT,
   OTP (bare 4–8 digits only from Messages/Mail/Outlook, or text that says it is a code; never dates), cards (Luhn + known prefixes and lengths), Aadhaar (Verhoeff, first digit 2–9), PAN, optional entropy.
@@ -219,13 +219,12 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   release builds only), encryption key management + background re-encrypt.
 - `shortcuts.rs` — `Action` (ToggleShelf, Capture, Pause, PasteLast), register from settings, report errors.
 - `tray.rs` — menu: Open Shelf, Quick Capture, Pause/Resume, Recent ▸ (last 5, click copies), Clear History… (dialog),
-  Settings…, Check for Updates…, Unlock Pro… (hidden when Pro), Quit. `refresh()` rebuilds it.
+  Settings…, Unlock Pro… (hidden when Pro), Quit. `refresh()` rebuilds it.
 - `windows.rs` — open Settings (tab) / Onboarding windows.
 - `commands.rs` — all `#[tauri::command]`s (list in §8).
-- `license.rs` — LemonSqueezy calls, Keychain record, `turn_on_pro_defaults` (search, collections, 500 items on activation).
-- `export.rs` — capture export: Markdown, Notes and Reminders via `osascript`, Notion API (token in Keychain, finds the title
-  property, fills `Tags` multi-select and `Type` select if present).
-- `updater.rs` — check/install, daily auto-check emitting `update:available`.
+- `license.rs` — LemonSqueezy calls, Keychain record, `turn_on_pro_defaults` (collections, 500 items on activation).
+- `export.rs` — capture export: Markdown, Notes and Reminders via `osascript`.
+- `latest.rs` — last screenshot (Desktop or the folder set in macOS) and last download; folders are read only when the shelf button is pressed (macOS asks once).
 - `links.rs` — fetch `<title>` for links (only if enabled).
 - `platform/mod.rs` picks `macos/` or `fallback.rs` (stubs so Linux compiles).
 - `platform/macos/window.rs` — window level + collection behaviour. `geometry.rs` — NSScreen `safeAreaInsets` +
@@ -237,7 +236,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   `ocr.rs` — on-device text recognition (Vision). `thumbs.rs` — file previews (QuickLook), made on demand, never stored. `clipboard.rs` also reads drops (drag pasteboard) and snapshots/restores the clipboard.
   `secrets.rs` — Keychain get/set/delete.
 - `capabilities/default.json` (notch window: core + `drag:default`), `capabilities/settings.json` (settings + onboarding:
-  core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle, updater placeholder.
+  core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle.
 
 ### `src` (React UI)
 - `main.tsx` — routes by hash: `#/notch` (default), `#/settings/<tab>`, `#/onboarding`; adds `window-<route>` body class.
@@ -266,7 +265,7 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
-items:        get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
+items:        latest_files, keep_latest(path) → Item, get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
               paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
               toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
 reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
@@ -276,16 +275,16 @@ collections:  get_collections, save_collection(collection; empty id = new), dele
 drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, open_item(id), reveal_item
 shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
 permissions:  check_permissions → {accessibility, clipboard: granted|ask|denied|default}, request_accessibility,
-              open_system_settings(accessibility|automation|clipboard), running_apps
+              open_system_settings(accessibility|automation|clipboard|files), running_apps
 licence:      license_status, license_activate(key), license_deactivate, open_buy_page
-export:       set_notion_token(token; empty clears), has_notion_token, test_export, export_history(path), import_history(path)
-app:          open_settings(tab?), check_update, install_update
+export:       test_export, export_history(path), import_history(path)
+app:          open_settings(tab?)
 ```
 Filters: `all text link image file code notes replies pinned` (`notes` = notes + tasks; `image` also lists single image files).
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
-`update:available`, `reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:hover bool`, and `settings:tab` (to the settings window only).
+`reminder:changed {id,text,at}|null`, `queue:changed {collecting,left,total,next}`, `drop:hover bool`, and `settings:tab` (to the settings window only).
 
 ---
 
@@ -296,28 +295,28 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 
 | Section | Settings (default) |
 |---|---|
-| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
+| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark") |
 | notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
-| history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false) |
-| capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown" \| "notion", Pro), markdownPath ("~/Documents/Notchboard.md"), notionDatabaseId, remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
+| history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true) |
+| capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
 | privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), encryptHistory (Pro) |
 | shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active) |
 | state | paused, onboardingDone, lastSeenAt (badge) |
 
 Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.
-On activation, search + collections are switched on and history goes to 500 items.
+On activation, collections are switched on and history goes to 500 items.
 
 ---
 
 ## 10. Keyboard
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
-In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · ⌘[ / ⌘] switch tab · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search (Pro) ·
+In the shelf: ←→ (↑↓ in two-row layout) move · ↩ paste into previous app · ⌘↩ copy only (swapped when "Clicking a card" is set to copy) · ⌥↩ plain text · ⌘1–9 paste (Pro +
+setting; numbers show while ⌘ is held) · ⌘[ / ⌘] switch tab · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
-Start typing to search (Pro) · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Paste / Open / Pin / Delete.
-Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) combine several cards into one copy, app badge on a card = only that app, right-click menu, drag out.
+Start typing to search · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Copy / Open / Pin / Delete.
+Mouse: click paste, ⌘-click copy only, ⌥-click plain, ⇧-click (or ⇧↩) combine several cards into one copy, app badge on a card = only that app, right-click menu, drag out.
 
 ---
 
@@ -348,16 +347,14 @@ Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) combi
 7. **Content protection**: `set_content_protected` hides from ⌘⇧4 and most recorders, but not all (test Zoom/Meet/QuickTime).
 8. **Global shortcut ⌥Space** may clash with other apps (Raycast/Alfred). Errors are shown in Settings → Shortcuts.
 9. `osascript` exports trigger Automation permission prompts the first time (Notes/Reminders).
-10. Updater plugin is configured with a placeholder pubkey/endpoint: "Check for updates" will fail until real ones are set
-    (startup must still work — if it doesn't, that's the first thing to fix).
+10. The updater was removed on 2026-12-26 at Jaydeep's request. Add `tauri-plugin-updater` back (see git history of `updater.rs`) when there is a release server.
 
 ---
 
 ## 13. Before release (placeholders)
 
 - `src-tauri/src/license.rs`: `EXPECTED_PRODUCT_ID` (None = accept any LemonSqueezy key — must be set!) and `BUY_URL`.
-- `src-tauri/tauri.conf.json`: updater `pubkey` + `endpoints` (`npx tauri signer generate`), `bundle.createUpdaterArtifacts: true`,
-  Developer ID signing identity + notarization (Apple ID / team / app-specific password via env vars, never committed).
+- `src-tauri/tauri.conf.json`: Developer ID signing identity + notarization (Apple ID / team / app-specific password via env vars, never committed).
 - About tab support email (`support@notchboard.app` is a placeholder), real icon (`design/icon-source.png` → `npx tauri icon design/icon-source.png -o src-tauri/icons`; keep `src-tauri/icons/tray.png` as a 44 px template image).
 - Name/domain availability check for "Notchboard".
 - Pre-sell validation idea: landing page + LemonSqueezy pre-order before heavy polish.
@@ -379,7 +376,6 @@ Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) combi
 - Cross-check macOS code from Linux: `cargo check -p notchboard --target aarch64-apple-darwin` with a stub C compiler
   (`CC_aarch64_apple_darwin` → script that writes an empty output file), needed only for objc2-exception-helper. On the Mac, just build normally.
 - Tauri plugin-dialog 2.9: `ask`/`confirm`/`message` all need the `dialog:allow-message` permission.
-- Updater plugin needs a `plugins.updater` section in `tauri.conf.json` or the app fails at startup.
 - `window.confirm` may not work in the Tauri macOS webview → use the dialog plugin (`ask`).
 - Vite 8: `build.minify` is a boolean (no esbuild).
 - reqwest 0.13 features: `json`, `rustls`, `form` (default features off).

@@ -4,5 +4,11 @@
 <dict>
     <key>LSUIElement</key>
     <true/>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Notchboard looks here for your last screenshot when you ask for it.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Notchboard looks here for your last download when you ask for it.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Notchboard looks here for your last screenshot if you save screenshots in Documents.</string>
 </dict>
 </plist>

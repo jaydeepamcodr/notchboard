@@ -38,7 +38,6 @@ export interface Settings {
     sounds: boolean;
     haptics: boolean;
     appearance: Appearance;
-    autoCheckUpdates: boolean;
   };
   notch: {
     enabled: boolean;
@@ -86,15 +85,16 @@ export interface Settings {
     queue: boolean;
     textFixes: boolean;
     restoreClipboard: boolean;
+    clickPastes: boolean;
+    latestFiles: boolean;
   };
   capture: {
     enabled: boolean;
     inShelf: boolean;
     hotkeyEnabled: boolean;
     prefixes: boolean;
-    export: "none" | "notes" | "reminders" | "markdown" | "notion";
+    export: "none" | "notes" | "reminders" | "markdown";
     markdownPath: string;
-    notionDatabaseId: string;
     remindersList: string;
     copyAfterCapture: boolean;
     reminders: boolean;
@@ -242,10 +242,17 @@ export interface Permissions {
   clipboard: "granted" | "ask" | "denied" | "default";
 }
 
-export interface UpdateInfo {
-  available: boolean;
-  version?: string;
-  notes?: string;
+export interface LatestFile {
+  path: string;
+  name: string;
+  at: number;
+  thumb?: string | null;
+}
+
+export interface LatestFiles {
+  screenshot: LatestFile | null;
+  download: LatestFile | null;
+  blocked: boolean;
 }
 
 export interface AppInfo {

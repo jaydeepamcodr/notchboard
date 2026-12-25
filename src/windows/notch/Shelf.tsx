@@ -8,11 +8,12 @@ import { colorFormats, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
 import type { Collection, Counts, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
 import { accentStyle, Logo, Stitch } from "../../components/brand";
-import { Close, Code, FileLine, Folder, Gear, InOrder, LinkLine, Picture, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
+import { Close, Code, FileLine, Folder, Gear, InOrder, Inbox, LinkLine, Picture, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
 import PastePermission from "./PastePermission";
+import LatestFiles from "./LatestFiles";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
@@ -64,6 +65,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [counts, setCounts] = useState<Counts | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const folderRef = useRef<HTMLDivElement>(null);
+  const [latestOpen, setLatestOpen] = useState(false);
+  const latestRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [capture, setCapture] = useState("");
@@ -118,7 +121,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const padView = notesView || repliesView;
   const endEditRequest = useCallback(() => setEditId(null), []);
   useAutoGrow(captureRef, capture, QUICK_MAX_H);
-  const canSearch = pro && s.history.search;
+  const canSearch = s.history.search;
+  // Without the permission a click copies, once the user has seen why.
+  const clickPastes = s.history.clickPastes && !(askedToPaste && perms && !perms.accessibility);
   const canCollections = pro && s.history.collections;
   useTick(5000);
 
@@ -163,13 +168,14 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [load, canCollections]);
 
   useEffect(() => {
-    if (!folderOpen) return;
+    if (!folderOpen && !latestOpen) return;
     const away = (e: MouseEvent) => {
       if (!folderRef.current?.contains(e.target as Node)) setFolderOpen(false);
+      if (!latestRef.current?.contains(e.target as Node)) setLatestOpen(false);
     };
     window.addEventListener("mousedown", away, true);
     return () => window.removeEventListener("mousedown", away, true);
-  }, [folderOpen]);
+  }, [folderOpen, latestOpen]);
 
   useEffect(() => {
     api.queueGet().then(setQueue);
@@ -181,6 +187,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setSelected(0);
     setMenu(null);
     setPreview(null);
+    setLatestOpen(false);
     if (via === "permission") setAskPaste({ item: null });
     if (via === "capture" && s.capture.enabled) {
       setFilter("notes");
@@ -200,8 +207,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [filter, collectionId, source, items, picks, searchOpen]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || folderOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, folderOpen, askPaste, capture, writing, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || folderOpen || latestOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, folderOpen, latestOpen, askPaste, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -344,6 +351,20 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     [handleError, remove, say, togglePick, pro],
   );
 
+  async function takeLatest(path: string, paste: boolean) {
+    setLatestOpen(false);
+    try {
+      const item = await api.keepLatest(path);
+      if (paste) return void act(item, "paste");
+      setSearchOpen(false);
+      setQuery("");
+      goTo("all");
+      say("Added to your pocket.");
+    } catch (e) {
+      handleError(e);
+    }
+  }
+
   async function copyPicks() {
     try {
       const full = await Promise.all(picks.map((id) => api.getItemFull(id)));
@@ -371,10 +392,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const activate = useCallback(
     (item: Item, e: { metaKey: boolean; altKey: boolean; shiftKey?: boolean }) => {
       if (e.shiftKey) return togglePick(item);
-      if (e.metaKey) void act(item, e.altKey ? "pastePlain" : "paste");
+      if (e.metaKey !== clickPastes) void act(item, e.altKey ? "pastePlain" : "paste");
       else void act(item, e.altKey ? "copyPlain" : "copy");
     },
-    [act, togglePick],
+    [act, togglePick, clickPastes],
   );
 
   async function submitCapture() {
@@ -408,6 +429,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       if (askPaste) setAskPaste(null);
       else if (menu) setMenu(null);
       else if (folderOpen) setFolderOpen(false);
+      else if (latestOpen) setLatestOpen(false);
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
       else if (source) setSource(null);
@@ -442,7 +464,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     }
     if (e.metaKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      if (!canSearch) handleError("pro_required");
+      if (!canSearch) say("Turn on search in Settings → Clipboard.");
       else {
         setSearchOpen(true);
         requestAnimationFrame(() => searchRef.current?.focus());
@@ -592,18 +614,26 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const queueOn = !!queue && (queue.collecting || queue.left > 0);
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
-      <IconButton
-        title={canSearch ? "Search ⌘F" : "Search (Pro)"}
-        dim={!canSearch}
-        onClick={() => {
-          if (!canSearch) return handleError("pro_required");
-          setSearchOpen((o) => !o);
-          setQuery("");
-          requestAnimationFrame(() => searchRef.current?.focus());
-        }}
-      >
-        <Search className="size-3.5" />
-      </IconButton>
+      {canSearch && (
+        <IconButton
+          title="Search ⌘F"
+          onClick={() => {
+            setSearchOpen((o) => !o);
+            setQuery("");
+            requestAnimationFrame(() => searchRef.current?.focus());
+          }}
+        >
+          <Search className="size-3.5" />
+        </IconButton>
+      )}
+      {s.history.latestFiles && s.history.enabled && (
+        <div ref={latestRef} className="relative">
+          <IconButton title="Last screenshot and download" on={latestOpen} onClick={() => setLatestOpen(!latestOpen)}>
+            <Inbox className="size-3.5" />
+          </IconButton>
+          {latestOpen && <LatestFiles onUse={(path, paste) => void takeLatest(path, paste)} />}
+        </div>
+      )}
       {s.history.queue && s.history.enabled && (
         <IconButton title={queueOn ? "Stop pasting in order" : "Paste in order"} hint={queueOn ? undefined : `Copy several things, then press ${nextKey} to paste them one by one`} on={queueOn} dim={!pro} onClick={() => void (queueOn ? api.queueClear() : startQueue())}>
           <InOrder className="size-3.5" />
@@ -775,6 +805,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                         onToggleTask={() => void api.toggleTask(item.id)}
                         pinsEnabled={s.history.pinsEnabled}
                         imageText={s.history.imageText}
+                        clickPastes={clickPastes}
                         onQuick={(a) => void act(item, a)}
                         onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
                         onError={handleError}
@@ -892,9 +923,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
               </button>
             ) : (
               <>
-                {canSearch ? <Hint keys="Type" label="to search" /> : <Hint keys={"↩\u{FE0E}"} label="Copy" />}
-                <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
-                <Hint keys="⇧ click" label="Combine cards" />
+                {canSearch && <Hint keys="Type" label="to search" />}
+                {clickPastes ? <Hint keys="⌘ click" label="Copy" /> : <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />}
+                <Hint keys="⇧ click" label="Combine" />
               </>
             )}
           </span>
@@ -945,6 +976,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           replies={s.history.replies}
           fixes={s.history.textFixes}
           imageText={s.history.imageText}
+          clickPastes={clickPastes}
           onAction={(a) => void act(menu.item, a)}
           onClose={() => setMenu(null)}
         />

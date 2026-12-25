@@ -44,6 +44,7 @@ interface Props {
   replies: boolean;
   fixes: boolean;
   imageText: boolean;
+  clickPastes: boolean;
   onAction: (a: MenuAction) => void;
   onClose: () => void;
 }
@@ -51,7 +52,7 @@ interface Props {
 export const canOpen = (i: Item) => !i.sensitive && (i.kind === "link" || i.kind === "image" || (i.kind === "file" && i.files.some((f) => f.exists)));
 export const isImageFile = (i: Item) => i.kind === "file" && i.files.length === 1 && /\.(png|jpe?g|heic|tiff?|gif|webp)$/i.test(i.files[0].name);
 
-export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, onAction, onClose }: Props) {
+export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, clickPastes, onAction, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const [sub, setSub] = useState<string | null>(null);
@@ -122,12 +123,12 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       onContextMenu={(e) => e.preventDefault()}
     >
       {(item.kind === "note" || item.kind === "task") && entry("Edit", "edit")}
-      {entry("Copy", "copy", { hint: "↩\u{FE0E}" })}
-      {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩\u{FE0E}" })}
+      {entry("Copy", "copy", { hint: clickPastes ? "⌘↩\u{FE0E}" : "↩\u{FE0E}" })}
+      {text && entry("Copy as Plain Text", "copyPlain", { hint: clickPastes ? undefined : "⌥↩\u{FE0E}" })}
       {formats && entry(`Copy ${formats.rgb}`, "copyRgb")}
       {formats && entry(`Copy ${formats.hsl}`, "copyHsl")}
-      {entry("Paste", "paste", { hint: "⌘↩\u{FE0E}" })}
-      {text && entry("Paste as Plain Text", "pastePlain")}
+      {entry("Paste", "paste", { hint: clickPastes ? "↩\u{FE0E}" : "⌘↩\u{FE0E}" })}
+      {text && entry("Paste as Plain Text", "pastePlain", { hint: clickPastes ? "⌥↩\u{FE0E}" : undefined })}
       {!files && !item.sensitive && entry("Combine with Other Cards", "pick", { hint: "⇧ click" })}
       {sep("s1")}
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}

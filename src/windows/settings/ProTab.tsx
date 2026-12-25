@@ -5,11 +5,11 @@ import { CheckCircle } from "../../components/icons";
 import { Button, Row, Section } from "./controls";
 
 const FEATURES = [
-  "Unlimited history and search",
+  "Unlimited history",
   "Copy text from images, paste in order, text fixes",
   "Unlimited reminders and saved replies",
   "Collections, ⌘1–9 paste and plain-text paste",
-  "Send captures to Notes, Reminders, Markdown or Notion",
+  "Send captures to Notes, Reminders or a Markdown file",
   "Encrypted history, backups",
   "Themes, accent colours, all displays",
   "Clean links, trim spaces, keep full-size images and formatting",

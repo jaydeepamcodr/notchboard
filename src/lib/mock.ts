@@ -3,22 +3,23 @@ import * as bus from "./bus";
 import type { Collection, ConfirmKind, ConfirmPayload, Item, LicenseStatus, ListQuery, QueueState, Settings } from "./types";
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 2,
-  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system", autoCheckUpdates: true },
+  version: 3,
+  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system" },
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
     externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "row",
   },
   confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
   history: {
-    enabled: true, maxItems: 10, retentionDays: 7, saveImages: true, keepOriginalImages: false, saveFiles: true,
+    enabled: true, maxItems: 50, retentionDays: 7, saveImages: true, keepOriginalImages: false, saveFiles: true,
     saveRichText: false, dedupe: true, pinsEnabled: true, collections: true, search: true, numberPaste: false,
     plainTextDefault: false, cleanUrls: false, trimWhitespace: false, fetchLinkTitles: false, closeShelfOnCopy: true,
     replies: true, imageText: true, queue: true, textFixes: true, restoreClipboard: false,
+    clickPastes: true, latestFiles: true,
   },
   capture: {
     enabled: true, inShelf: true, hotkeyEnabled: true, prefixes: true, export: "none",
-    markdownPath: "~/Documents/Notchboard.md", notionDatabaseId: "", remindersList: "", copyAfterCapture: false,
+    markdownPath: "~/Documents/Notchboard.md", remindersList: "", copyAfterCapture: false,
     reminders: true, reminderSound: true,
   },
   privacy: {
@@ -149,6 +150,20 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
     case "get_item_full": {
       const it = items.find((i) => i.id === a.id);
       return r(it ? { text: it.files.length || it.thumb ? null : it.snippet, image: it.thumb ?? null } : null);
+    }
+    case "latest_files":
+      return r({
+        screenshot: { path: "/Users/you/Desktop/Screenshot 2026-12-26 at 10.02.11.png", name: "Screenshot 2026-12-26 at 10.02.11.png", at: Date.now() - 120_000, thumb: SWATCH },
+        download: { path: "/Users/you/Downloads/invoice-1042.pdf", name: "invoice-1042.pdf", at: Date.now() - 3 * 3600_000, thumb: PAGE },
+        blocked: false,
+      });
+    case "keep_latest": {
+      const path = String(a.path);
+      const name = path.split("/").pop()!;
+      const it = mk({ kind: "file", preview: name, files: [{ path, name, exists: true }], sourceName: path.includes("Downloads") ? "Downloads" : "Screenshots" }, 0);
+      items = [...items.filter((i) => i.pinned), it, ...items.filter((i) => !i.pinned && i.files[0]?.path !== path)];
+      changed();
+      return r(it);
     }
     case "file_thumb": {
       const name = items.find((i) => i.id === a.id)?.files[0]?.name ?? "";
@@ -297,15 +312,11 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r({ accessibility: mayPaste, clipboard: "granted" });
     case "running_apps":
       return r([{ bundle: "com.apple.Safari", name: "Safari" }, { bundle: "com.tinyspeck.slackmacgap", name: "Slack" }]);
-    case "has_notion_token":
-      return r(false);
     case "copy_text":
       confirm({ kind: "text", label: `Text copied (${String(a.text).length} chars)`, preview: String(a.text).slice(0, 40), sourceName: "Notchboard" });
       return r(null);
     case "shortcut_errors":
       return r([]);
-    case "check_update":
-      return r({ available: false });
     case "shelf_close":
       bus.emit("shelf:close");
       return r(null);

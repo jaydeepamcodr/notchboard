@@ -7,7 +7,7 @@ import { useFileThumb } from "../../lib/hooks";
 import { isTauri } from "../../lib/tauri";
 import type { FileThumb, Item } from "../../lib/types";
 import { onColor } from "../../components/brand";
-import { Bell, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
+import { Bell, Copy, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
 import { canOpen, isImageFile, type MenuAction } from "./ContextMenu";
 
 export const CARD_W = 150;
@@ -30,6 +30,7 @@ interface Props {
   onToggleTask: () => void;
   pinsEnabled: boolean;
   imageText: boolean;
+  clickPastes: boolean;
   onQuick: (a: MenuAction) => void;
   /** Show everything copied from the same app; not passed when that is on already. */
   onSource?: () => void;
@@ -38,7 +39,7 @@ interface Props {
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, onQuick, onSource, onError }: Props) {
+function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -194,9 +195,9 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
           onMouseDown={(e) => e.stopPropagation()}
           onMouseUp={(e) => e.stopPropagation()}
         >
-          <button className="btn btn-sm btn-primary min-w-0 flex-1" title="Paste into the app you were using" onClick={() => onQuick("paste")}>
-            {!openable && !compact && <PasteIn className="size-3.5" />}
-            Paste
+          <button className="btn btn-sm btn-primary min-w-0 flex-1" title={clickPastes ? "Copy only (a click on the card pastes it)" : "Paste into the app you were using"} onClick={() => onQuick(clickPastes ? "copy" : "paste")}>
+            {!openable && !compact && (clickPastes ? <Copy className="size-3.5" /> : <PasteIn className="size-3.5" />)}
+            {clickPastes ? "Copy" : "Paste"}
           </button>
           {openable && (
             <QuickButton label={item.kind === "link" ? "Open link" : "Open"} onClick={() => onQuick("open")}>

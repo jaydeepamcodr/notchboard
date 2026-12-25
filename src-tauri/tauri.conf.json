@@ -55,15 +55,6 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0"
-    },
-    "createUpdaterArtifacts": false
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "REPLACE_WITH_YOUR_UPDATER_PUBLIC_KEY",
-      "endpoints": [
-        "https://example.com/notchboard/latest.json"
-      ]
     }
   }
 }

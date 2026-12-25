@@ -1,6 +1,7 @@
 mod commands;
 mod export;
 mod ingest;
+mod latest;
 mod license;
 mod links;
 mod notch;
@@ -12,7 +13,6 @@ mod shelf;
 mod shortcuts;
 mod state;
 mod tray;
-mod updater;
 mod windows;
 
 use std::collections::{HashMap, VecDeque};
@@ -39,7 +39,6 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_drag::init())
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -92,7 +91,6 @@ pub fn run() {
             reminders::watch(handle.clone());
             start_cleanup(handle.clone());
             license::revalidate_if_needed(handle.clone());
-            updater::auto_check(handle.clone());
 
             if !handle.state::<AppState>().settings().state.onboarding_done {
                 windows::open_onboarding(&handle);
@@ -120,6 +118,8 @@ pub fn run() {
             commands::get_item_full,
             commands::get_counts,
             commands::file_thumb,
+            commands::latest_files,
+            commands::keep_latest,
             commands::copy_item,
             commands::paste_item,
             commands::paste_index,
@@ -163,14 +163,10 @@ pub fn run() {
             commands::license_activate,
             commands::license_deactivate,
             commands::open_buy_page,
-            commands::set_notion_token,
-            commands::has_notion_token,
             commands::test_export,
             commands::export_history,
             commands::import_history,
             commands::open_settings,
-            commands::check_update,
-            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notchboard");

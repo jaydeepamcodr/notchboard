@@ -110,6 +110,17 @@ pub fn dropped(app: &AppHandle, cap: Captured) {
     }
 }
 
+/// Keep a file the user picked in the shelf. Asked for, so pausing doesn't matter.
+pub fn keep_file(app: &AppHandle, path: String, source: &str) -> Result<String, String> {
+    let mut s = app.state::<AppState>().settings();
+    s.state.paused = false;
+    let raw = RawClip { files: vec![path], source_name: Some(source.into()), ..Default::default() };
+    let cap = Captured { raw, image_bytes: None, rtf: None, html: None };
+    let Decision::Item(c) = pipeline::process(&cap.raw, &s) else { return Err("Couldn't keep that file".into()) };
+    let item = build_item(&c, &cap, &s).ok_or("Saving files is turned off in Settings → Clipboard → Advanced")?;
+    store_item(app, &s, item, false).ok_or("Couldn't keep that file".into())
+}
+
 fn base_item(kind: Kind, raw: &RawClip) -> NewItem {
     NewItem {
         kind: Some(kind),

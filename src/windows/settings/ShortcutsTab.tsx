@@ -15,11 +15,11 @@ const ROWS: { key: Key; label: string; hint?: string }[] = [
   { key: "pasteNext", label: "Paste the next item in order", hint: "Only used while items are waiting. Needs Accessibility permission." },
 ];
 
-const SHELF_KEYS: [string, string][] = [
+const shelfKeys = (pastes: boolean): [string, string][] => [
   ["← → ↑ ↓", "Move between cards"],
-  ["↩", "Copy"],
-  ["⌘↩", "Paste into the previous app"],
-  ["⌥↩", "Copy as plain text"],
+  ["↩", pastes ? "Paste into the previous app" : "Copy"],
+  ["⌘↩", pastes ? "Copy" : "Paste into the previous app"],
+  ["⌥↩", pastes ? "Paste as plain text" : "Copy as plain text"],
   ["⌘1–9", "Paste item 1–9 (Pro)"],
   ["Space", "Preview"],
   ["⌘[ / ⌘]", "Previous or next tab"],
@@ -28,7 +28,7 @@ const SHELF_KEYS: [string, string][] = [
   ["⌘Z", "Undo a delete"],
   ["⌘← ⌘→", "Move a pinned card"],
   ["⌫", "Delete"],
-  ["⌘F", "Search (Pro)"],
+  ["⌘F", "Search"],
   ["Tab", "Switch between note field and cards"],
   ["Esc", "Clear search, then close"],
 ];
@@ -59,7 +59,7 @@ export default function ShortcutsTab({ s, update }: TabProps) {
         ))}
       </Section>
       <Section title="Inside the shelf">
-        {SHELF_KEYS.map(([k, label]) => (
+        {shelfKeys(s.history.clickPastes).map(([k, label]) => (
           <Row key={k} label={label}>
             <kbd className="rounded bg-black/[0.06] px-1.5 py-0.5 font-sans text-[11px] dark:bg-white/10">{k}</kbd>
           </Row>

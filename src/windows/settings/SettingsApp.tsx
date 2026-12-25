@@ -24,7 +24,7 @@ const TABS = [
   { id: "privacy", label: "Privacy", icon: LockLine, about: "What is hidden, cleared or never saved." },
   { id: "shortcuts", label: "Shortcuts", icon: Command, about: "Open, capture and pause from any app." },
   { id: "pro", label: "Pro", icon: StarLine, about: "Everything Notchboard can do." },
-  { id: "about", label: "About", icon: Info, about: "Version, updates and help." },
+  { id: "about", label: "About", icon: Info, about: "Version, privacy and help." },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -106,7 +106,7 @@ export default function SettingsApp() {
         {tab === "privacy" && <PrivacyTab {...props} />}
         {tab === "shortcuts" && <ShortcutsTab {...props} />}
         {tab === "pro" && <ProTab license={license} />}
-        {tab === "about" && <AboutTab {...props} />}
+        {tab === "about" && <AboutTab />}
       </main>
     </div>
   );

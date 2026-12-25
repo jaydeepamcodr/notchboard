@@ -13,11 +13,11 @@ in the browser preview, but the app has **not yet run on a real Mac**. Expect a 
 |---|---|
 | Notch | Panel above the menu bar on every Space, notch measurement, pill on Macs without a notch, click-through when idle, hide in full screen, display choice, badge, pause marker, themes |
 | Confirmation | Every content type, source app, sensitive 🔒 with live countdown, warnings, sound + haptics |
-| Shelf | Hover/hotkey/tray open, capture field, filters, search (Pro), collections (Pro), virtualised cards in one or two rows, pins with divider, right-click menu, Space preview, keyboard control, drag out (files, images, text, links), empty states |
+| Shelf | Hover/hotkey/tray open, capture field, filters, search, collections (Pro), virtualised cards in one or two rows, pins with divider, right-click menu, Space preview, keyboard control, drag out (files, images, text, links), empty states |
 | Clipboard | Monitor, history in SQLite, dedupe, size/retention cleanup, images + thumbnails, files, rich text, clean URLs, link titles, paste into the previous app (Accessibility) |
 | Privacy | Password-manager copies never read, 8 sensitive patterns, three handling modes, auto-clear, ignored apps, hide from screenshots, AES-256 history encryption with Keychain key |
-| Capture | Prefixes (`t`, `n`, `l`, `#tag`, `!`), export to Notes, Reminders, Markdown or Notion (Pro) |
-| App | Tray menu, 4 global shortcuts, 8-tab Settings window, 4-step onboarding, LemonSqueezy licences, updater, launch at login, backup export/import |
+| Capture | Prefixes (`t`, `n`, `l`, `#tag`, `!`), export to Notes, Reminders or Markdown (Pro) |
+| App | Tray menu, 4 global shortcuts, 8-tab Settings window, 4-step onboarding, LemonSqueezy licences, launch at login, backup export/import |
 
 ## Run on a Mac
 1. Install Xcode Command Line Tools: `xcode-select --install`
@@ -32,8 +32,7 @@ Data: `~/Library/Application Support/com.notchboard.app/` (settings.json, notchb
 
 ## Before release
 - `src-tauri/src/license.rs`: set `EXPECTED_PRODUCT_ID` and `BUY_URL` to your LemonSqueezy product.
-- `src-tauri/tauri.conf.json`: replace the updater `pubkey` and `endpoints` (`npx tauri signer generate`),
-  set `bundle.createUpdaterArtifacts` to `true`, and add signing/notarization settings.
+- `src-tauri/tauri.conf.json`: add signing/notarization settings.
 - About tab: real support email. Replace the placeholder icon (`design/icon-source.png`, then `npx tauri icon`).
 
 ## Develop without a Mac
@@ -44,6 +43,6 @@ Data: `~/Library/Application Support/com.notchboard.app/` (settings.json, notchb
 ## Layout
 - `crates/core` — pure Rust logic (no macOS calls), unit-tested: classify, sensitive, settings, store, crypto, capture, licence
 - `src-tauri/src/platform/macos` — AppKit/CoreGraphics: window level, notch geometry, clipboard, paste, apps, Keychain
-- `src-tauri/src` — Tauri app: state, ingest, shelf (hover), notch placement, settings, tray, shortcuts, commands, licence, export, updater
+- `src-tauri/src` — Tauri app: state, ingest, shelf (hover), notch placement, settings, tray, shortcuts, commands, licence, export
 - `src/windows/notch` — notch UI: shape, confirmation, shelf, cards, menu, preview
 - `src/windows/settings`, `src/windows/onboarding` — the other two windows

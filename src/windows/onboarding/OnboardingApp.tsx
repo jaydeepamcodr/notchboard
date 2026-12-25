@@ -77,7 +77,7 @@ export default function OnboardingApp() {
       <p className="text-center text-[13px] text-black/60 dark:text-white/60">All optional. You can change them later in Settings.</p>
       <Perm
         title="Accessibility"
-        text="Lets Notchboard paste straight into the app you were using (⌘↩ and ⌘1–9). Without it, items are copied and you press ⌘V yourself."
+        text="Lets Notchboard paste straight into the app you were using when you click a card. Without it, cards are copied and you press ⌘V yourself."
         granted={perms?.accessibility ?? false}
         onAllow={() => void api.requestAccessibility()}
       />
