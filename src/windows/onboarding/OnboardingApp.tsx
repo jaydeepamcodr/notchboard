@@ -35,7 +35,7 @@ export default function OnboardingApp() {
       </p>
       <div className="rounded-lg bg-black/[0.05] px-4 py-2 font-mono text-[13px] select-text dark:bg-white/10">{SAMPLE}</div>
       <button
-        className="rounded-lg bg-brand px-4 py-1.5 text-[13px] font-semibold text-on-brand hover:brightness-110"
+        className="btn btn-primary h-8 px-4 text-[13px]"
         onClick={() => {
           void api.copyText(SAMPLE);
           setTried(true);
@@ -112,12 +112,12 @@ export default function OnboardingApp() {
         </div>
         <div className="ml-auto flex gap-2">
           {step > 0 && (
-            <button className="rounded-lg px-3 py-1.5 text-[13px] hover:bg-black/[0.05] dark:hover:bg-white/10" onClick={() => setStep(step - 1)}>
+            <button className="btn btn-quiet h-8 px-3 text-[13px]" onClick={() => setStep(step - 1)}>
               Back
             </button>
           )}
           <button
-            className="rounded-lg bg-brand px-4 py-1.5 text-[13px] font-semibold text-on-brand hover:brightness-110"
+            className="btn btn-primary h-8 px-4 text-[13px]"
             onClick={() => (last ? void api.finishOnboarding(choices) : setStep(step + 1))}
           >
             {last ? "Done" : step === 2 ? "Continue" : "Next"}
@@ -184,7 +184,7 @@ function Perm({ title, text, granted, onAllow }: { title: string; text: string; 
       {granted ? (
         <span className="text-[12px] font-medium text-green-600">✓ Allowed</span>
       ) : (
-        <button className="rounded-md bg-black/[0.07] px-2.5 py-1 text-[12px] font-medium hover:bg-black/10 dark:bg-white/10" onClick={onAllow}>
+        <button className="btn" onClick={onAllow}>
           Allow…
         </button>
       )}

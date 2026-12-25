@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { flushSync } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as api from "../../lib/api";
 import { onCollectionsChanged, onItemsChanged, subscribeAll } from "../../lib/events";
 import { colorFormats } from "../../lib/format";
-import { useTick } from "../../lib/hooks";
+import { useAutoGrow, useTick } from "../../lib/hooks";
 import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, Settings } from "../../lib/types";
 import { accentStyle, Logo, Stitch } from "../../components/brand";
 import { Gear, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
@@ -25,6 +26,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 const GAP = 8;
 const DIVIDER = 10;
+const QUICK_MAX_H = 92;
 const RING = 5;
 const DEAL_STEP = 0.035;
 const FADE = 24;
@@ -64,6 +66,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [picks, setPicks] = useState<string[]>([]);
   const [writing, setWriting] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [padFocus, setPadFocus] = useState(0);
   const [quickTask, setQuickTask] = useState(false);
   const [capFocus, setCapFocus] = useState(false);
   const [opening, setOpening] = useState(true);
@@ -96,6 +99,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   // The notepad also stays available when clipboard history is off.
   const notesView = s.capture.enabled && ((filter === "notes" && !collectionId) || !s.history.enabled);
   const endEditRequest = useCallback(() => setEditId(null), []);
+  useAutoGrow(captureRef, capture, QUICK_MAX_H);
   const canSearch = pro && s.history.search;
   const canCollections = pro && s.history.collections;
   useTick(5000);
@@ -233,7 +237,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
         else if (a === "preview") setPreview(item);
         else if (a === "pick") togglePick(item);
-        else if (a === "edit") {
+        else if (a === "toNote" || a === "toTask") {
+          const full = await api.getItemFull(item.id);
+          await api.saveNote({ task: a === "toTask", text: full?.text ?? item.snippet, tags: [], pinned: false });
+        } else if (a === "edit") {
           setFilter("notes");
           setCollectionId(null);
           setEditId(item.id);
@@ -314,6 +321,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       } else void api.shelfClose(true);
       return;
     }
+    if (e.metaKey && e.key.toLowerCase() === "n" && s.capture.enabled) {
+      e.preventDefault();
+      openNotepad();
+      return;
+    }
     if (notesView && !e.metaKey) return;
     if (e.key === "Tab") {
       e.preventDefault();
@@ -376,12 +388,32 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         if (item) void act(item, "delete");
         return;
       case "p":
-        if (e.metaKey && item) {
+        if (!e.metaKey) break;
+        if (item) {
           e.preventDefault();
           void act(item, "pin");
         }
         return;
     }
+    // Just start typing to search.
+    if (canSearch && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      flushSync(() => {
+        setSearchOpen(true);
+        setQuery(e.key);
+        setSelected(0);
+      });
+      searchRef.current?.focus();
+      searchRef.current?.setSelectionRange(1, 1);
+    }
+  }
+
+  function openNotepad() {
+    setSearchOpen(false);
+    setQuery("");
+    setFilter("notes");
+    setCollectionId(null);
+    setPadFocus((n) => n + 1);
   }
 
   function openMenu(item: Item, e: ReactMouseEvent) {
@@ -396,7 +428,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   if (!s.history.enabled && !notesView) {
     empty = (
       <EmptyState text="Clipboard history is off.">
-        <button className="text-[var(--accent)] hover:underline" onClick={() => void api.openSettings("clipboard")}>
+        <button className="btn mt-1" onClick={() => void api.openSettings("clipboard")}>
           Turn it on in Settings
         </button>
       </EmptyState>
@@ -404,7 +436,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   } else if (perms?.clipboard === "denied") {
     empty = (
       <EmptyState text="Notchboard isn't allowed to read the clipboard.">
-        <button className="text-[var(--accent)] hover:underline" onClick={() => void api.openSystemSettings("clipboard")}>
+        <button className="btn mt-1" onClick={() => void api.openSystemSettings("clipboard")}>
           Allow clipboard access
         </button>
       </EmptyState>
@@ -412,7 +444,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   } else if (loaded && items.length === 0) {
     empty = s.state.paused ? (
       <EmptyState text="Recording paused.">
-        <button className="text-[var(--accent)] hover:underline" onClick={() => void api.setPaused(false)}>
+        <button className="btn mt-1" onClick={() => void api.setPaused(false)}>
           Resume
         </button>
       </EmptyState>
@@ -445,7 +477,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     </div>
   );
   const unlock = !pro && (
-    <button className="shrink-0 text-[11px] font-semibold text-[var(--accent)] hover:underline" onClick={() => void api.openSettings("pro")}>
+    <button className="btn btn-sm btn-tint" onClick={() => void api.openSettings("pro")}>
       Unlock Pro
     </button>
   );
@@ -517,7 +549,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             pinsEnabled={s.history.pinsEnabled}
             animated={animated}
             searching={searchOpen}
-            focusKey={openCount}
+            focusKey={openCount + padFocus}
             editId={editId}
             onEditStarted={endEditRequest}
             onBusy={setWriting}
@@ -562,6 +594,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                         onActivate={(e) => activate(item, e)}
                         onMenu={(e) => openMenu(item, e)}
                         onToggleTask={() => void api.toggleTask(item.id)}
+                        pinsEnabled={s.history.pinsEnabled}
+                        onQuick={(a) => void act(item, a)}
                         onError={handleError}
                       />
                     );
@@ -583,7 +617,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
               <span className="truncate">{message.text}</span>
               {notice?.action && (
                 <button
-                  className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
+                  className="btn btn-sm btn-primary -mr-1.5"
                   onClick={() => {
                     notice.action?.run();
                     setNotice(null);
@@ -628,31 +662,35 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                   void submitCapture();
                 }
               }}
-              placeholder={isTask ? "Add a task" : "Write a quick note"}
-              className="h-7 max-h-[60px] min-h-7 w-full shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pr-24 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]"
-              style={{ fieldSizing: "content" } as React.CSSProperties}
+              placeholder={`${isTask ? "Add a task" : "Write a quick note"}${capFocus ? " (⇧↩\u{FE0E} for a new line)" : ""}`}
+              className="notes-scroll min-h-7 w-full motion-safe:transition-[height] motion-safe:duration-150 shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pr-26 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]"
             />
-            {capture.trim() && <Hint keys={"↩\u{FE0E}"} label={isTask ? "Save task" : "Save note"} className="absolute top-1.5 right-2.5" />}
+            {capture.trim() && (
+              <button className="btn btn-sm btn-primary absolute right-0.5 bottom-0.5" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCapture()}>
+                {isTask ? "Save task" : "Save note"}
+                <span className="font-normal opacity-80">{"↩\u{FE0E}"}</span>
+              </button>
+            )}
           </div>
         )}
         {!capFocus && !empty && (
           <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
             {picks.length > 0 ? (
-              <motion.span className="flex items-center gap-3 text-[12px]" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
-                <button className="text-ink/70 hover:text-ink" onClick={() => setPicks([])}>
+              <motion.span className="flex items-center gap-1.5" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
+                <button className="btn btn-quiet" onClick={() => setPicks([])}>
                   Clear
                 </button>
-                <button className="h-7 rounded-lg bg-[var(--accent)] px-3 font-semibold text-[var(--on-accent)] hover:brightness-110" onClick={() => void copyPicks()}>
+                <button className="btn btn-primary" onClick={() => void copyPicks()}>
                   {picks.length === 1 ? "Copy 1 card" : `Copy ${picks.length} cards as one`}
                 </button>
               </motion.span>
             ) : needAx ? (
-              <button className="text-[11px] text-alert hover:underline" onClick={() => void api.requestAccessibility()}>
+              <button className="btn btn-sm text-alert" onClick={() => void api.requestAccessibility()}>
                 Allow Accessibility for ⌘1–9
               </button>
             ) : (
               <>
-                <Hint keys={"↩\u{FE0E}"} label="Copy" />
+                {canSearch ? <Hint keys="Type" label="to search" /> : <Hint keys={"↩\u{FE0E}"} label="Copy" />}
                 <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
                 <Hint keys="⇧ click" label="Stitch" />
               </>
@@ -705,9 +743,9 @@ function FilterTab({ active, count, onClick, children }: { active: boolean; coun
   );
 }
 
-function Hint({ keys, label, className = "" }: { keys: string; label: string; className?: string }) {
+function Hint({ keys, label }: { keys: string; label: string }) {
   return (
-    <span className={`flex items-center gap-1 text-[11px] leading-4 text-ink/65 ${className}`}>
+    <span className="flex items-center gap-1 text-[11px] leading-4 text-ink/65">
       <span className="font-semibold text-ink/85">{keys}</span>
       {label}
     </span>

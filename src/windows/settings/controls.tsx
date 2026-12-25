@@ -188,14 +188,9 @@ export function Button({
   kind?: "normal" | "primary" | "danger";
   disabled?: boolean;
 }) {
-  const cls =
-    kind === "primary"
-      ? "bg-brand text-on-brand hover:brightness-110"
-      : kind === "danger"
-        ? "bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-400"
-        : "bg-black/[0.06] hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15";
+  const cls = kind === "primary" ? "btn-primary" : kind === "danger" ? "btn-danger" : "";
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className={`rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-40 ${cls}`}>
+    <button type="button" disabled={disabled} onClick={onClick} className={`btn ${cls}`}>
       {children}
     </button>
   );

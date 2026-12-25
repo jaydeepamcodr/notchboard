@@ -17,6 +17,8 @@ export type MenuAction =
   | "copyHsl"
   | "pick"
   | "edit"
+  | "toNote"
+  | "toTask"
   | { collection: string | null };
 
 interface Props {
@@ -114,6 +116,8 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {item.kind === "link" && entry("Open Link", "openLink")}
       {files && entry("Show in Finder", "reveal")}
       {item.kind === "file" && entry("Copy File Path", "copyPath")}
+      {(item.kind === "text" || item.kind === "link") && !item.sensitive && entry("Save as Note", "toNote")}
+      {item.kind === "text" && !item.sensitive && entry("Save as Task", "toTask")}
       {sep("s2")}
       {entry("Delete", "delete", { danger: true, hint: "⌫" })}
     </div>

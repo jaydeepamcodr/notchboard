@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { getSettings, licenseStatus, setSettings as saveSettings } from "./api";
 import { onLicense, onSettings, subscribeAll } from "./events";
 import type { LicenseStatus, Settings } from "./types";
@@ -52,4 +52,25 @@ export function useTick(ms: number, enabled = true) {
     const id = window.setInterval(() => setN((n) => n + 1), ms);
     return () => window.clearInterval(id);
   }, [ms, enabled]);
+}
+
+/** Makes a textarea as tall as its text (up to `max`), easing between heights. */
+export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string, max = Infinity) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Empty, or hidden (nothing to measure): fall back to the CSS size.
+    if (!el.value || el.offsetParent === null) {
+      el.style.height = "";
+      return;
+    }
+    const from = el.style.height || `${el.offsetHeight}px`;
+    el.style.height = "auto";
+    const to = `${Math.min(el.scrollHeight, max)}px`;
+    if (from && from !== to) {
+      el.style.height = from;
+      void el.offsetHeight;
+    }
+    el.style.height = to;
+  }, [ref, value, max]);
 }

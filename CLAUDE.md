@@ -306,6 +306,7 @@ Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space captu
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
 setting; numbers show while ⌘ is held) · Space preview · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
+Start typing to search (Pro) · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Paste / Open / Pin / Delete.
 Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitch several cards into one copy, right-click menu, drag out.
 
 ---

@@ -6,7 +6,8 @@ import { ago, bytes } from "../../lib/format";
 import { isTauri } from "../../lib/tauri";
 import type { Item } from "../../lib/types";
 import { onColor } from "../../components/brand";
-import { LockLine, Pin } from "../../components/icons";
+import { LockLine, OpenOut, PasteIn, Pin, PinLine, Trash } from "../../components/icons";
+import type { MenuAction } from "./ContextMenu";
 
 export const CARD_W = 150;
 export const GRID_W = 136;
@@ -26,12 +27,14 @@ interface Props {
   onActivate: (e: ReactMouseEvent) => void;
   onMenu: (e: ReactMouseEvent) => void;
   onToggleTask: () => void;
+  pinsEnabled: boolean;
+  onQuick: (a: MenuAction) => void;
   onError: (msg: string) => void;
 }
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, onError }: Props) {
+function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, onQuick, onError }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -106,7 +109,7 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
     <motion.div
       role="option"
       aria-selected={selected}
-      className={`relative flex shrink-0 flex-col overflow-hidden rounded-[10px] text-[12px] leading-4 ${compact ? "p-2.5" : "p-3"} ${
+      className={`group relative flex shrink-0 flex-col overflow-hidden rounded-[10px] text-[12px] leading-4 ${compact ? "p-2.5" : "p-3"} ${
         paper ? "text-[#2a1d00]" : "text-ink"
       } ${picture || denim ? "on-dark" : ""}`}
       style={{
@@ -155,6 +158,31 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
         <span className={`ml-auto shrink-0 tabular-nums ${picked ? "invisible" : ""}`}>{ago(item.lastUsedAt)}</span>
         {item.pinned && <Pin className="size-2.5 shrink-0" />}
       </div>
+      {!picked && number === undefined && (
+        <div
+          className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded-[9px] bg-(--popover) p-1 text-ink opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.3)] transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+          onMouseDown={(e) => e.stopPropagation()}
+          onMouseUp={(e) => e.stopPropagation()}
+        >
+          <button className="btn btn-sm btn-primary min-w-0 flex-1" title="Paste into the app you were using" onClick={() => onQuick("paste")}>
+            {item.kind !== "link" && !compact && <PasteIn className="size-3.5" />}
+            Paste
+          </button>
+          {item.kind === "link" && (
+            <QuickButton label="Open link" onClick={() => onQuick("openLink")}>
+              <OpenOut className="size-3.5" />
+            </QuickButton>
+          )}
+          {pinsEnabled && (
+            <QuickButton label={item.pinned ? "Unpin" : "Pin"} on={item.pinned} onClick={() => onQuick("pin")}>
+              <PinLine className="size-3.5" />
+            </QuickButton>
+          )}
+          <QuickButton label="Delete" danger onClick={() => onQuick("delete")}>
+            <Trash className="size-3.5" />
+          </QuickButton>
+        </div>
+      )}
       {(number !== undefined || picked) && (
         <motion.span
           className={`absolute right-2 bottom-2 flex size-5 items-center justify-center rounded-full text-[11px] font-bold ${solid ? "bg-[#12131c] text-white" : "bg-[var(--accent)] text-[var(--on-accent)]"}`}
@@ -169,13 +197,22 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
   );
 }
 
+function QuickButton({ label, on, danger, onClick, children }: { label: string; on?: boolean; danger?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button title={label} aria-label={label} className={`btn btn-sm btn-icon ${on ? "is-on" : ""} ${danger ? "btn-delete" : ""}`} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
 function clampLines(n: number) {
   return { display: "-webkit-box", WebkitLineClamp: n, WebkitBoxOrient: "vertical" as const, overflow: "hidden" };
 }
 
 /** Short copies are set large, longer ones smaller, so a card reads at a glance. */
 function textSize(text: string, compact: boolean): { className: string; lines: number } {
-  const n = text.trim().length;
+  const rows = text.trim().split("\n").length;
+  const n = rows > 4 ? Infinity : rows > 2 ? Math.max(text.trim().length, 15) : text.trim().length;
   if (compact) return n <= 24 ? { className: "text-[14px] leading-[18px] font-semibold", lines: 2 } : { className: "text-[11px] leading-[15px]", lines: 3 };
   if (n <= 14) return { className: "text-[22px] leading-[26px] font-semibold tracking-tight", lines: 4 };
   if (n <= 60) return { className: "text-[15px] leading-5 font-medium", lines: 6 };
@@ -255,7 +292,7 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
         </pre>
       );
     case "task": {
-      const size = textSize(item.snippet, true);
+      const size = item.snippet.trim().includes("\n") ? { className: "text-[12px] leading-4" } : textSize(item.snippet, true);
       return (
         <label className="flex min-h-0 items-start gap-2" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
           <input type="checkbox" checked={item.done} onChange={onToggleTask} className="peer sr-only" />
@@ -264,7 +301,7 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
               <motion.path d="m3 8.5 3.2 3.2L13 4.6" initial={false} animate={{ pathLength: item.done ? 1 : 0, opacity: item.done ? 1 : 0 }} transition={{ duration: 0.2 }} />
             </svg>
           </span>
-          <span style={clampLines(compact ? 2 : 6)} className={`${size.className} transition-opacity ${item.done ? "line-through opacity-55" : ""}`}>
+          <span style={clampLines(compact ? 3 : 8)} className={`whitespace-pre-line wrap-anywhere ${size.className} transition-opacity ${item.done ? "line-through opacity-55" : ""}`}>
             {item.snippet}
           </span>
         </label>

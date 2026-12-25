@@ -24,7 +24,7 @@ export default function Preview({ item, onClose }: { item: Item; onClose: () => 
             · {item.meta.width}×{item.meta.height}
           </span>
         )}
-        <button className="ml-auto rounded px-2 py-0.5 text-ink/70 hover:bg-ink/10" onClick={onClose}>
+        <button className="btn btn-sm ml-auto" onClick={onClose}>
           Close (Space)
         </button>
       </div>
