@@ -223,3 +223,16 @@ export const Folder = (p: P) => (
     <path d="M1.75 12V4c0-.7.55-1.25 1.25-1.25h3l1.5 1.75H13c.7 0 1.25.55 1.25 1.25V12c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25Z" />
   </svg>
 );
+export const Grid = (p: P) => (
+  <svg {...line(p)}>
+    <rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1.25" />
+    <rect x="9" y="2.25" width="4.75" height="4.75" rx="1.25" />
+    <rect x="2.25" y="9" width="4.75" height="4.75" rx="1.25" />
+    <rect x="9" y="9" width="4.75" height="4.75" rx="1.25" />
+  </svg>
+);
+export const Bubble = (p: P) => (
+  <svg {...line(p)}>
+    <path d="M3.5 2.75h9c.7 0 1.25.55 1.25 1.25v6c0 .7-.55 1.25-1.25 1.25H8L5 13.75v-2.5H3.5c-.7 0-1.25-.55-1.25-1.25V4c0-.7.55-1.25 1.25-1.25Z" />
+  </svg>
+);

@@ -3,11 +3,11 @@ import * as bus from "./bus";
 import type { Collection, ConfirmKind, ConfirmPayload, Item, LicenseStatus, ListQuery, QueueState, Settings } from "./types";
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 3,
+  version: 4,
   general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system" },
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
-    externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "row",
+    externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "grid",
   },
   confirm: { enabled: true, showPreview: true, durationMs: 1500, showSourceIcon: true, confirmOwnCopies: false, sound: "none" },
   history: {

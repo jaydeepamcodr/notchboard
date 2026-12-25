@@ -7,8 +7,8 @@ import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, subscribeAl
 import { colorFormats, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
 import type { Collection, Counts, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
-import { accentStyle, Logo, Stitch } from "../../components/brand";
-import { Close, Code, FileLine, Folder, Gear, InOrder, Inbox, LinkLine, Picture, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
+import { accentStyle, Logo } from "../../components/brand";
+import { Bubble, Close, Code, FileLine, Folder, Gear, Grid, InOrder, Inbox, LinkLine, Pause, Pencil, Picture, PinLine, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
@@ -17,17 +17,15 @@ import LatestFiles from "./LatestFiles";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
-const TABS: { id: Filter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "notes", label: "Notes" },
-  { id: "replies", label: "Replies" },
-  { id: "pinned", label: "Pinned" },
-];
-const TYPES: { id: "link" | "image" | "file" | "code"; label: string; Icon: typeof LinkLine }[] = [
+const SIDE: { id: Filter; label: string; Icon: typeof LinkLine; gap?: boolean }[] = [
+  { id: "all", label: "All", Icon: Grid },
+  { id: "pinned", label: "Pinned", Icon: PinLine },
   { id: "link", label: "Links", Icon: LinkLine },
   { id: "image", label: "Images", Icon: Picture },
   { id: "file", label: "Files", Icon: FileLine },
   { id: "code", label: "Code", Icon: Code },
+  { id: "notes", label: "Notes", Icon: Pencil, gap: true },
+  { id: "replies", label: "Replies", Icon: Bubble },
 ];
 const GAP = 8;
 const DIVIDER = 10;
@@ -63,8 +61,6 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [collections, setCollections] = useState<Collection[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [counts, setCounts] = useState<Counts | null>(null);
-  const [folderOpen, setFolderOpen] = useState(false);
-  const folderRef = useRef<HTMLDivElement>(null);
   const [latestOpen, setLatestOpen] = useState(false);
   const latestRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -78,6 +74,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [perms, setPerms] = useState<Permissions | null>(null);
   const [areaH, setAreaH] = useState(150);
 
+  const [keysUsed, setKeysUsed] = useState(false);
   const [picks, setPicks] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [askPaste, setAskPaste] = useState<{ item: Item | null } | null>(null);
@@ -140,7 +137,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       return;
     }
     const q = canSearch && query.trim() ? query.trim() : undefined;
-    // The tabs are hidden while searching, so look everywhere. Notes and Replies search themselves.
+    // Search looks everywhere, whatever is chosen at the side. Notes and Replies search themselves.
     const everywhere = q !== undefined && filter !== "notes" && filter !== "replies";
     const list = await api.getItems({
       filter: !s.history.enabled ? "notes" : everywhere ? "all" : filter,
@@ -168,14 +165,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [load, canCollections]);
 
   useEffect(() => {
-    if (!folderOpen && !latestOpen) return;
+    if (!latestOpen) return;
     const away = (e: MouseEvent) => {
-      if (!folderRef.current?.contains(e.target as Node)) setFolderOpen(false);
       if (!latestRef.current?.contains(e.target as Node)) setLatestOpen(false);
     };
     window.addEventListener("mousedown", away, true);
     return () => window.removeEventListener("mousedown", away, true);
-  }, [folderOpen, latestOpen]);
+  }, [latestOpen]);
 
   useEffect(() => {
     api.queueGet().then(setQueue);
@@ -188,6 +184,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setMenu(null);
     setPreview(null);
     setLatestOpen(false);
+    setKeysUsed(via === "hotkey");
     if (via === "permission") setAskPaste({ item: null });
     if (via === "capture" && s.capture.enabled) {
       setFilter("notes");
@@ -207,8 +204,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, [filter, collectionId, source, items, picks, searchOpen]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || folderOpen || latestOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, folderOpen, latestOpen, askPaste, capture, writing, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || latestOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, latestOpen, askPaste, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -232,7 +229,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   // Columns: one card per column in row layout, two in grid layout.
   const columns = Math.ceil(items.length / rows);
-  const dividerCol = dividerAt > 0 ? Math.floor(dividerAt / rows) : -1;
+  const dividerCol = dividerAt > 0 && dividerAt % rows === 0 ? dividerAt / rows : -1;
   const virt = useVirtualizer({
     horizontal: true,
     count: columns,
@@ -428,7 +425,6 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       e.preventDefault();
       if (askPaste) setAskPaste(null);
       else if (menu) setMenu(null);
-      else if (folderOpen) setFolderOpen(false);
       else if (latestOpen) setLatestOpen(false);
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
@@ -441,12 +437,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       return;
     }
     if (askPaste) return;
-    if (e.metaKey && (e.code === "BracketLeft" || e.code === "BracketRight") && tabs.length > 1) {
+    if (e.metaKey && (e.code === "BracketLeft" || e.code === "BracketRight") && places.length > 1) {
       e.preventDefault();
-      const i = Math.max(0, tabs.findIndex((t) => t.id === activeTab));
-      setSearchOpen(false);
-      setQuery("");
-      goTo(tabs[(i + (e.code === "BracketRight" ? 1 : tabs.length - 1)) % tabs.length].id);
+      const i = Math.max(0, places.findIndex((t) => t.on));
+      places[(i + (e.code === "BracketRight" ? 1 : places.length - 1)) % places.length].go();
       if (typing) root.current?.focus();
       return;
     }
@@ -502,6 +496,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     const item = items[selected];
     const step = (d: number) => {
       e.preventDefault();
+      setKeysUsed(true);
       setSelected((i) => Math.min(Math.max(0, i + d), Math.max(0, items.length - 1)));
     };
     switch (e.key) {
@@ -554,7 +549,6 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setFilter(f);
     setCollectionId(collection);
     setSource(app);
-    setFolderOpen(false);
     setSelected(0);
   }
 
@@ -571,13 +565,40 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }
 
   const collection = canCollections ? collections.find((c) => c.id === collectionId) : undefined;
-  const tabs = TABS.filter((t) => {
-    if (!s.history.enabled) return t.id === "notes";
-    if (t.id === "replies") return s.history.replies;
-    if (t.id === "pinned") return s.history.pinsEnabled && (!!counts?.pinned || filter === "pinned");
-    return true;
-  });
-  const activeTab = !s.history.enabled ? "notes" : collection ? null : filter;
+  const searchAll = searchOpen && query.trim() !== "" && !padView;
+  const show = (f: Filter, collection: string | null = null) => {
+    setSearchOpen(false);
+    setQuery("");
+    goTo(f, collection);
+  };
+  const places = [
+    ...SIDE.filter(({ id }) => {
+      if (id === "notes") return s.capture.enabled;
+      if (!s.history.enabled) return false;
+      if (id === "replies") return s.history.replies;
+      if (id === "pinned") return s.history.pinsEnabled && (!!counts?.pinned || filter === id);
+      return id === "all" || !!counts?.[id as "link"] || filter === id;
+    }).map(({ id, label, Icon, gap }) => ({
+      key: id as string,
+      label,
+      icon: <Icon className="size-3.5" />,
+      gap,
+      count: id === "notes" ? counts?.todo : id === "all" || id === "replies" ? undefined : counts?.[id as "link"],
+      title: id === "notes" && counts?.todo ? `${counts.todo} to do` : undefined,
+      on: s.history.enabled ? (searchAll ? id === "all" : !collection && filter === id) : id === "notes",
+      go: () => show(id),
+    })),
+    ...(canCollections && s.history.enabled ? collections : []).map((c, i) => ({
+      key: c.id,
+      label: c.name,
+      icon: c.emoji ? <span className="w-3.5 text-center text-[11px] leading-none">{c.emoji}</span> : <Folder className="size-3.5" />,
+      gap: i === 0,
+      count: undefined,
+      title: c.name,
+      on: !searchAll && collection?.id === c.id,
+      go: () => show("all", c.id),
+    })),
+  ];
   const showCapture = s.capture.enabled && s.capture.inShelf;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
@@ -656,7 +677,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const message = notice ?? (toast && (!notesView || toast.kind === "warning") ? { text: toast.preview ? `${toast.label}: ${toast.preview}` : toast.label } : null);
 
   return (
-    <div ref={root} tabIndex={-1} className="relative flex h-full flex-col gap-2 px-4 pt-2 pb-3 outline-none" style={accentStyle(s.notch.accentColor)} onKeyDown={onKeyDown}>
+    <div ref={root} tabIndex={-1} className="relative flex h-full flex-col gap-2 px-4 pt-2.5 pb-3.5 outline-none" style={accentStyle(s.notch.accentColor)} onKeyDown={onKeyDown}>
       {strip > 0 && (
         <div className="on-dark absolute inset-x-0 flex items-center justify-between pr-3 pl-4 text-ink" style={{ top: -strip, height: strip, ...accentStyle(s.notch.accentColor) }}>
           <span className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight">
@@ -668,268 +689,253 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </div>
       )}
 
-      {(s.history.enabled || notesView || strip === 0) && (
-        <div className="flex h-6 shrink-0 items-center gap-3 text-[12px]">
-          {searchOpen ? (
-            <div className="flex h-6 flex-1 items-center gap-2">
-              <Search className="size-3.5 text-[var(--accent)]" />
-              <input
-                ref={searchRef}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelected(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" || e.key === "Enter") {
-                    e.preventDefault();
-                    root.current?.focus();
-                    if (e.key === "Enter" && items[0]) activate(items[0], e);
-                  }
-                }}
-                placeholder="Search, or try “images today” or “safari links”"
-                className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink/60"
-              />
-            </div>
-          ) : (
-            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-4 overflow-x-auto">
-              {tabs.map((t) => (
-                <FilterTab
-                  key={t.id}
-                  active={t.id === activeTab}
-                  count={t.id === "notes" ? counts?.todo || undefined : t.id === activeTab ? items.length : undefined}
-                  title={t.id === "notes" && counts?.todo ? `${counts.todo} to do` : undefined}
-                  onClick={() => goTo(t.id)}
-                >
-                  {t.label}
-                </FilterTab>
-              ))}
-            </div>
-          )}
-          {source && (
-            <button className="btn btn-sm btn-tint shrink-0" title="Show all apps" onClick={() => goTo(filter, collectionId, null)}>
-              {source}
-              <Close className="size-2" />
-            </button>
-          )}
-          {!searchOpen && s.history.enabled && (
-            <div className="flex shrink-0 items-center gap-0.5">
-              {TYPES.filter((t) => counts?.[t.id] || filter === t.id).map(({ id, label, Icon }) => (
-                <TypeButton key={id} label={label} count={filter === id ? items.length : counts?.[id] ?? 0} on={filter === id} onClick={() => goTo(filter === id ? "all" : id, null, source)}>
-                  <Icon className="size-3.5" />
-                </TypeButton>
-              ))}
-              {canCollections && collections.length > 0 && (
-                <div ref={folderRef} className="relative">
-                  <TypeButton
-                    label={collection ? `${collection.emoji ?? ""} ${collection.name}`.trim() : "Collections"}
-                    count={collection ? items.length : collections.length}
-                    on={!!collection}
-                    onClick={() => (collection ? goTo("all") : setFolderOpen(!folderOpen))}
-                  >
-                    <Folder className="size-3.5" />
-                  </TypeButton>
-                  {folderOpen && (
-                    <div role="menu" className="notes-scroll absolute top-full right-0 z-40 mt-1 max-h-[170px] w-max max-w-[220px] min-w-[140px] overflow-y-auto rounded-lg border border-ink/10 bg-(--popover) p-1 text-ink shadow-2xl">
-                      {collections.map((c) => (
-                        <button key={c.id} role="menuitem" className="block w-full truncate rounded-[5px] px-2 py-1 text-left hover:bg-[var(--accent)] hover:text-[var(--on-accent)]" onClick={() => goTo("all", c.id)}>
-                          {`${c.emoji ?? ""} ${c.name}`.trim()}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {strip === 0 && unlock}
-          {strip === 0 && controls}
+      {strip === 0 && (
+        <div className="flex h-6 shrink-0 items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight">
+            <Logo className="size-[18px]" />
+            Notchboard
+            <span className="ml-1.5">{unlock}</span>
+          </span>
+          {controls}
         </div>
       )}
 
-      <div ref={area} className={`relative min-h-0 flex-1 ${padView ? "flex" : "-mx-1"}`}>
-        {notesView ? (
-          <NotesView
-            items={items}
-            shortcuts={s.capture.prefixes}
-            pinsEnabled={s.history.pinsEnabled}
-            reminders={s.capture.reminders}
-            animated={animated}
-            searching={searchOpen}
-            focusKey={openCount + padFocus}
-            editId={editId}
-            onEditStarted={endEditRequest}
-            onBusy={setWriting}
-            onError={handleError}
-            say={say}
-          />
-        ) : repliesView ? (
-          <RepliesView items={items} searching={searchOpen} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
-        ) : empty ?? (
-          <div
-            ref={scrollRef}
-            role="listbox"
-            className="no-scrollbar h-full overflow-x-auto overflow-y-hidden"
-            style={{ maskImage: `linear-gradient(to right, #000 calc(100% - ${FADE}px), transparent)` }}
-            onWheel={(e) => {
-              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) scrollRef.current!.scrollLeft += e.deltaY;
-            }}
-          >
-            <div className="relative h-full" style={{ width: virt.getTotalSize() }}>
-              {virt.getVirtualItems().map((col) => (
-                <div
-                  key={col.key}
-                  className="absolute flex flex-col"
-                  style={{ top: RING, left: col.start + (col.index === dividerCol ? DIVIDER : 0), gap: GAP, height: rows * cardH + (rows - 1) * GAP }}
-                >
-                  {col.index === dividerCol && <span className="absolute top-2 bottom-2 w-px bg-ink/15" style={{ left: -DIVIDER / 2 - 1 }} />}
-                  {Array.from({ length: rows }, (_, r) => {
-                    const idx = col.index * rows + r;
-                    const item = items[idx];
-                    if (!item) return null;
-                    return (
-                      <Card
-                        key={item.id}
-                        item={item}
-                        selected={idx === selected}
-                        number={cmdHeld && pro && s.history.numberPaste && idx < 9 ? idx + 1 : undefined}
-                        compact={grid}
-                        width={cardW}
-                        height={cardH}
-                        animated={animated}
-                        dealDelay={animated && opening ? idx * DEAL_STEP : null}
-                        picked={picks.includes(item.id) ? picks.indexOf(item.id) + 1 : undefined}
-                        onSelect={() => setSelected(idx)}
-                        onActivate={(e) => activate(item, e)}
-                        onMenu={(e) => openMenu(item, e)}
-                        onToggleTask={() => void api.toggleTask(item.id)}
-                        pinsEnabled={s.history.pinsEnabled}
-                        imageText={s.history.imageText}
-                        clickPastes={clickPastes}
-                        onQuick={(a) => void act(item, a)}
-                        onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
-                        onError={handleError}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
+      <div className="flex min-h-0 flex-1 gap-3">
+        {places.length > 1 && (
+          <nav aria-label="Show" className="no-scrollbar -ml-1.5 flex w-[112px] shrink-0 flex-col gap-px overflow-y-auto">
+            {places.map(({ key, ...p }) => (
+              <SideItem key={key} {...p} />
+            ))}
+          </nav>
         )}
-        <AnimatePresence>
-          {message && (
-            <motion.div
-              className={`absolute bottom-2.5 z-30 flex ${padView ? "left-[73%] max-w-[52%]" : "left-1/2 max-w-[92%]"} items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]`}
-              initial={{ opacity: 0, y: 14, x: "-50%" }}
-              animate={{ opacity: 1, y: 0, x: "-50%" }}
-              exit={{ opacity: 0, y: 8, x: "-50%" }}
-              transition={{ duration: 0.16 }}
-            >
-              <span className="truncate">{message.text}</span>
-              {notice?.action && (
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          {(searchOpen || source) && (
+            <div className="flex h-7 shrink-0 items-center gap-2 rounded-lg bg-ink/[0.07] pr-1 pl-2.5">
+              {searchOpen ? (
+                <>
+                  <Search className="size-3.5 shrink-0 text-[var(--accent)]" />
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setSelected(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowDown" || e.key === "Enter") {
+                        e.preventDefault();
+                        root.current?.focus();
+                        if (e.key === "Enter" && items[0]) activate(items[0], e);
+                      }
+                    }}
+                    placeholder="Search, or try “images today” or “safari links”"
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink/60"
+                  />
+                </>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-[12px] text-ink/75">
+                  Copied from <b className="font-semibold text-ink">{source}</b>
+                </span>
+              )}
+              <button
+                aria-label={searchOpen ? "Close search" : "Show all apps"}
+                title={searchOpen ? "Close search" : "Show all apps"}
+                className="rounded-md p-1.5 text-ink/65 hover:bg-ink/10 hover:text-ink"
+                onClick={() => {
+                  if (!searchOpen) return goTo(filter, collectionId, null);
+                  setSearchOpen(false);
+                  setQuery("");
+                  root.current?.focus();
+                }}
+              >
+                <Close className="size-2.5" />
+              </button>
+            </div>
+          )}
+
+          <div ref={area} className={`relative min-h-0 flex-1 ${padView ? "flex" : "-m-1"}`}>
+            {notesView ? (
+              <NotesView
+                items={items}
+                shortcuts={s.capture.prefixes}
+                pinsEnabled={s.history.pinsEnabled}
+                reminders={s.capture.reminders}
+                animated={animated}
+                searching={searchOpen}
+                focusKey={openCount + padFocus}
+                editId={editId}
+                onEditStarted={endEditRequest}
+                onBusy={setWriting}
+                onError={handleError}
+                say={say}
+              />
+            ) : repliesView ? (
+              <RepliesView items={items} searching={searchOpen} onPaste={(i) => void act(i, "paste")} onBusy={setWriting} onError={handleError} say={say} />
+            ) : empty ?? (
+              <div
+                ref={scrollRef}
+                role="listbox"
+                className="no-scrollbar h-full overflow-x-auto overflow-y-hidden"
+                style={{ maskImage: `linear-gradient(to right, #000 calc(100% - ${FADE}px), transparent)` }}
+                onWheel={(e) => {
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) scrollRef.current!.scrollLeft += e.deltaY;
+                }}
+              >
+                <div className="relative h-full" style={{ width: virt.getTotalSize() }}>
+                  {virt.getVirtualItems().map((col) => (
+                    <div
+                      key={col.key}
+                      className="absolute flex flex-col"
+                      style={{ top: RING, left: col.start + (col.index === dividerCol ? DIVIDER : 0), gap: GAP, height: rows * cardH + (rows - 1) * GAP }}
+                    >
+                      {col.index === dividerCol && <span className="absolute top-2 bottom-2 w-px bg-ink/15" style={{ left: -DIVIDER / 2 - 1 }} />}
+                      {Array.from({ length: rows }, (_, r) => {
+                        const idx = col.index * rows + r;
+                        const item = items[idx];
+                        if (!item) return null;
+                        return (
+                          <Card
+                            key={item.id}
+                            item={item}
+                            selected={idx === selected}
+                            quiet={!keysUsed}
+                            number={cmdHeld && pro && s.history.numberPaste && idx < 9 ? idx + 1 : undefined}
+                            compact={grid}
+                            width={cardW}
+                            height={cardH}
+                            animated={animated}
+                            dealDelay={animated && opening ? idx * DEAL_STEP : null}
+                            picked={picks.includes(item.id) ? picks.indexOf(item.id) + 1 : undefined}
+                            onSelect={() => {
+                              setSelected(idx);
+                              setKeysUsed(false);
+                            }}
+                            onActivate={(e) => activate(item, e)}
+                            onMenu={(e) => openMenu(item, e)}
+                            onToggleTask={() => void api.toggleTask(item.id)}
+                            pinsEnabled={s.history.pinsEnabled}
+                            imageText={s.history.imageText}
+                            clickPastes={clickPastes}
+                            onQuick={(a) => void act(item, a)}
+                            onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
+                            onError={handleError}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <AnimatePresence>
+              {message && (
+                <motion.div
+                  className={`absolute bottom-2.5 z-30 flex left-1/2 max-w-[92%] items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]`}
+                  initial={{ opacity: 0, y: 14, x: "-50%" }}
+                  animate={{ opacity: 1, y: 0, x: "-50%" }}
+                  exit={{ opacity: 0, y: 8, x: "-50%" }}
+                  transition={{ duration: 0.16 }}
+                >
+                  <span className="truncate">{message.text}</span>
+                  {notice?.action && (
+                    <button
+                      className="btn btn-sm btn-primary -mr-1.5"
+                      onClick={() => {
+                        notice.action?.run();
+                        setNotice(null);
+                      }}
+                    >
+                      {notice.action.label}
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <div className={`min-h-7 shrink-0 items-end gap-4 ${padView ? "hidden" : "flex"}`}>
+            {showCapture && (picks.length === 0 || capture.trim() !== "") && (
+              <div className="relative flex min-w-0 flex-1">
                 <button
-                  className="btn btn-sm btn-primary -mr-1.5"
+                  title={isTask ? "Saving as a task. Click for a note" : "Saving as a note. Click for a task"}
+                  aria-label={isTask ? "Switch to note" : "Switch to task"}
+                  className="absolute top-0.5 left-1 z-10 rounded-md p-[5px] text-[var(--accent)] hover:bg-ink/10"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
-                    notice.action?.run();
-                    setNotice(null);
+                    setQuickTask(!isTask);
+                    if (isTask) setCapture((c) => c.replace(/^t /i, ""));
+                    captureRef.current?.focus();
                   }}
                 >
-                  {notice.action.label}
+                  <motion.span key={isTask ? "task" : "note"} className="block" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
+                    {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
+                  </motion.span>
                 </button>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      <div className={`min-h-7 shrink-0 items-end gap-4 ${padView ? "hidden" : "flex"}`}>
-        {showCapture && (
-          <div className="relative flex min-w-0 flex-1">
-            <button
-              title={isTask ? "Saving as a task. Click for a note" : "Saving as a note. Click for a task"}
-              aria-label={isTask ? "Switch to note" : "Switch to task"}
-              className="absolute top-0.5 left-1 z-10 rounded-md p-[5px] text-[var(--accent)] hover:bg-ink/10"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setQuickTask(!isTask);
-                if (isTask) setCapture((c) => c.replace(/^t /i, ""));
-                captureRef.current?.focus();
-              }}
-            >
-              <motion.span key={isTask ? "task" : "note"} className="block" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
-                {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
-              </motion.span>
-            </button>
-            <textarea
-              ref={captureRef}
-              rows={1}
-              value={capture}
-              onChange={(e) => setCapture(e.target.value)}
-              onFocus={() => setCapFocus(true)}
-              onBlur={() => setCapFocus(false)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submitCapture();
-                }
-              }}
-              placeholder={`${isTask ? "Add a task" : "Write a quick note"}${capFocus ? " (⇧↩\u{FE0E} for a new line)" : ""}`}
-              className="notes-scroll min-h-7 w-full motion-safe:transition-[height] motion-safe:duration-150 shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pr-26 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]"
-            />
-            {capture.trim() && (
-              <button className="btn btn-sm btn-primary absolute right-0.5 bottom-0.5" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCapture()}>
-                {isTask ? "Save task" : "Save note"}
-                <span className="font-normal opacity-80">{"↩\u{FE0E}"}</span>
-              </button>
+                <textarea
+                  ref={captureRef}
+                  rows={1}
+                  value={capture}
+                  onChange={(e) => setCapture(e.target.value)}
+                  onFocus={() => setCapFocus(true)}
+                  onBlur={() => setCapFocus(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void submitCapture();
+                    }
+                  }}
+                  placeholder={`${isTask ? "Add a task" : "Write a quick note"}${capFocus ? " (⇧↩\u{FE0E} for a new line)" : ""}`}
+                  className={`${capture.trim() ? "pr-26" : "pr-2"} notes-scroll min-h-7 w-full motion-safe:transition-[height] motion-safe:duration-150 shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]`}
+                />
+                {capture.trim() && (
+                  <button className="btn btn-sm btn-primary absolute right-0.5 bottom-0.5" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCapture()}>
+                    {isTask ? "Save task" : "Save note"}
+                    <span className="font-normal opacity-80">{"↩\u{FE0E}"}</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {!capFocus && !empty && (picks.length > 0 || queueOn || needAx) && (
+              <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
+                {picks.length > 0 ? (
+                  <motion.span className="flex items-center gap-1.5" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
+                    <button className="btn btn-quiet" onClick={() => setPicks([])}>
+                      Clear
+                    </button>
+                    {picks.length === 1 && <span className="text-[12px] text-ink/75">⇧ click more cards to combine them</span>}
+                    {s.history.queue && picks.length > 1 && (
+                      <button className="btn" onClick={() => void startQueue(picks)}>
+                        Paste in order
+                      </button>
+                    )}
+                    {picks.length > 1 && (
+                      <button className="btn btn-primary" onClick={() => void copyPicks()}>
+                        {`Copy ${picks.length} cards as one`}
+                      </button>
+                    )}
+                  </motion.span>
+                ) : queueOn ? (
+                  <span className="flex items-center gap-2 text-[12px] text-ink">
+                    {queue.left === 0 ? (
+                      "Copy things to add them"
+                    ) : (
+                      <span>
+                        <b className="font-semibold">{queue.left} to paste.</b> Press {nextKey}
+                      </span>
+                    )}
+                    <button className="btn btn-sm" onClick={() => void api.queueClear()}>
+                      Stop
+                    </button>
+                  </span>
+                ) : needAx ? (
+                  <button className="btn btn-sm text-alert" onClick={() => setAskPaste({ item: null })}>
+                    Allow Accessibility for ⌘1–9
+                  </button>
+                ) : null}
+              </span>
             )}
           </div>
-        )}
-        {!capFocus && !empty && (
-          <span className="ml-auto flex h-7 shrink-0 items-center gap-3">
-            {picks.length > 0 ? (
-              <motion.span className="flex items-center gap-1.5" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.16 }}>
-                <button className="btn btn-quiet" onClick={() => setPicks([])}>
-                  Clear
-                </button>
-                {picks.length === 1 && <span className="text-[12px] text-ink/75">⇧ click more cards to combine them</span>}
-                {s.history.queue && picks.length > 1 && (
-                  <button className="btn" onClick={() => void startQueue(picks)}>
-                    Paste in order
-                  </button>
-                )}
-                {picks.length > 1 && (
-                  <button className="btn btn-primary" onClick={() => void copyPicks()}>
-                    {`Copy ${picks.length} cards as one`}
-                  </button>
-                )}
-              </motion.span>
-            ) : queueOn ? (
-              <span className="flex items-center gap-2 text-[12px] text-ink">
-                {queue.left === 0 ? (
-                  "Copy things to add them"
-                ) : (
-                  <span>
-                    <b className="font-semibold">{queue.left} to paste.</b> Press {nextKey}
-                  </span>
-                )}
-                <button className="btn btn-sm" onClick={() => void api.queueClear()}>
-                  Stop
-                </button>
-              </span>
-            ) : needAx ? (
-              <button className="btn btn-sm text-alert" onClick={() => setAskPaste({ item: null })}>
-                Allow Accessibility for ⌘1–9
-              </button>
-            ) : (
-              <>
-                {canSearch && <Hint keys="Type" label="to search" />}
-                {clickPastes ? <Hint keys="⌘ click" label="Copy" /> : <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />}
-                <Hint keys="⇧ click" label="Combine" />
-              </>
-            )}
-          </span>
-        )}
+        </div>
       </div>
 
       <AnimatePresence>
@@ -1011,47 +1017,19 @@ function IconButton({ title, hint, on, dim, onClick, children }: { title: string
   );
 }
 
-function TypeButton({ label, count, on, onClick, children }: { label: string; count: number; on: boolean; onClick: () => void; children: React.ReactNode }) {
+function SideItem({ label, icon, count, title, on, gap, go }: { label: string; icon: React.ReactNode; count?: number; title?: string; on: boolean; gap?: boolean; go: () => void }) {
   return (
     <button
-      aria-label={label}
-      aria-pressed={on}
-      className={`group/tip relative flex h-6 items-center gap-1.5 rounded-md px-1.5 whitespace-nowrap transition-colors ${on ? "bg-[var(--accent)]/15 font-semibold text-[var(--accent)]" : "text-ink/65 hover:bg-ink/10 hover:text-ink"}`}
-      onClick={onClick}
+      title={title}
+      aria-current={on || undefined}
+      className={`relative flex h-6 shrink-0 items-center gap-2 rounded-md px-1.5 text-left text-[12px] transition-colors ${gap ? "mt-2" : ""} ${on ? "font-semibold text-ink" : "text-ink/70 hover:bg-ink/[0.06] hover:text-ink"}`}
+      onClick={go}
     >
-      {children}
-      {on && (
-        <>
-          <span className="max-w-[110px] truncate">{label}</span>
-          <span className="font-normal tabular-nums opacity-80">{count}</span>
-          <Close className="size-2" />
-        </>
-      )}
-      <Tip title={on ? "Show everything" : `${label} · ${count}`} />
+      {on && <motion.span layoutId="place" className="absolute inset-0 rounded-md bg-ink/[0.11]" transition={{ type: "spring", stiffness: 520, damping: 40 }} />}
+      <span className={`relative shrink-0 ${on ? "text-[var(--accent)]" : ""}`}>{icon}</span>
+      <span className="relative min-w-0 flex-1 truncate">{label}</span>
+      {!!count && <span className="relative text-[11px] font-normal text-ink/55 tabular-nums">{count}</span>}
     </button>
-  );
-}
-
-function FilterTab({ active, count, title, onClick, children }: { active: boolean; count?: number; title?: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button title={title} onClick={onClick} className={`relative h-6 shrink-0 whitespace-nowrap transition-colors ${active ? "font-semibold text-ink" : "text-ink/65 hover:text-ink"}`}>
-      {children}
-      {count !== undefined && <span className="ml-1 font-normal text-ink/60 tabular-nums">{count}</span>}
-      {active && (
-        <motion.span layoutId="filter" className="absolute inset-x-0 bottom-0 text-[var(--accent)]" transition={{ type: "spring", stiffness: 500, damping: 36 }}>
-          <Stitch />
-        </motion.span>
-      )}
-    </button>
-  );
-}
-
-function Hint({ keys, label }: { keys: string; label: string }) {
-  return (
-    <span className="flex items-center gap-1 text-[11px] leading-4 text-ink/65">
-      <span className="font-semibold text-ink/85">{keys}</span>
-      {label}
-    </span>
   );
 }
 

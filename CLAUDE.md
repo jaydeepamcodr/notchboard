@@ -63,7 +63,7 @@ Everything important from it is in this file; the code is the source of truth wh
   revalidate every 7 days. Licence record stored in the Keychain (account `license`).
 - **Brand: denim + topstitching** ("your notch becomes a pocket"). Marigold `#FFB224` leads on dark, indigo `#33418F` on light,
   denim `#262F66` for panels and code cards; tokens in `globals.css`. Logo = patch pocket with a notch cut out. The stitched line
-  is the one signature detail (copy confirmation, active filter, Pro panel): don't add it everywhere.
+  is the one signature detail (copy confirmation, picked cards, Pro panel): don't add it everywhere.
 - **History DB: SQLite (rusqlite, bundled)**; images stored as files; optional AES-256-GCM encryption with the key
   in the Keychain (account `history-key`).
 - Drag-out uses `tauri-plugin-drag` (native drag session) for **all** kinds, including text and links.
@@ -247,10 +247,10 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   `lib/tauri.ts` (`isTauri`), `lib/appearance.ts` (light/dark: sets the `dark` class on `<html>`; shelf colours are the variables in `globals.css`). `components/icons.tsx`, `components/brand.tsx` (Logo, Stitch, accent helpers). `styles/globals.css` (Tailwind 4, dark-mode variant = system).
 - `windows/notch/NotchApp.tsx` — state: settings, licence, geometry, confirmation, shelf (via/count), fullscreen, badge.
   `NotchShape.tsx` — the animated black shape (idle = notch size, confirm = 360×(notch+36), shelf = 600×(notch+280)), themes,
-  pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
-  virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
+  pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — side list with everything you can show (types only when there are any, collections at the end), search/app bar,
+  virtualised horizontal list (2 rows by default, or 1 row of large cards; card height fills the area), quick note field below, empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad on top that grows while writing, with buttons for task/pin/tags, saved list below with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -296,7 +296,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | Section | Settings (default) |
 |---|---|
 | general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark") |
-| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
+| notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("grid" = two rows \| "row" = large cards) |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 50; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (true), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false), clickPastes (true), latestFiles (true) |
 | capture | enabled (true), inShelf (true), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
@@ -313,7 +313,7 @@ On activation, collections are switched on and history goes to 500 items.
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ paste into previous app · ⌘↩ copy only (swapped when "Clicking a card" is set to copy) · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · ⌘[ / ⌘] switch tab · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search ·
+setting; numbers show while ⌘ is held) · ⌘[ / ⌘] previous or next in the side list · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
 Start typing to search · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Copy / Open / Pin / Delete.
 Mouse: click paste, ⌘-click copy only, ⌥-click plain, ⇧-click (or ⇧↩) combine several cards into one copy, app badge on a card = only that app, right-click menu, drag out.

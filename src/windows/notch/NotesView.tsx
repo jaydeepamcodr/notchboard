@@ -238,69 +238,27 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
   const ready = draft.text.trim() !== "";
 
   return (
-    <div className="flex min-h-0 flex-1 gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.section
           key={sheet}
           aria-label={draft.id ? "Edit note" : "New note"}
-          className="relative flex max-h-full w-[250px] shrink-0 flex-col self-start paper rounded-[10px] bg-[#ffc54d]"
+          className="relative flex max-h-[calc(100%-56px)] w-full shrink-0 flex-col paper rounded-[10px] bg-[#ffc54d]"
           initial={animated ? { opacity: 0, y: 16 } : false}
           animate={{ opacity: 1, y: 0, x: 0, rotate: 0 }}
           exit={animated ? { opacity: 0, x: 70, rotate: 5, scale: 0.85 } : { opacity: 0 }}
           transition={{ duration: animated ? 0.22 : 0 }}
         >
-          <div className="flex items-center gap-1 px-2 pt-2">
-            <div role="radiogroup" aria-label="Type" className="seg">
-              {[false, true].map((task) => (
-                <button
-                  key={String(task)}
-                  role="radio"
-                  aria-checked={draft.task === task}
-                  className={draft.task === task ? "is-on" : ""}
-                  onClick={() => {
-                    setDraft({ ...draft, task });
-                    pad.current?.focus();
-                  }}
-                >
-                  {task ? <TaskCheck className="size-3" /> : <Pencil className="size-3" />}
-                  {task ? "Task" : "Note"}
-                </button>
-              ))}
-            </div>
-            {draft.task && reminders && (
-              <button
-                aria-expanded={picking}
-                aria-label="Remind me"
-                title="Remind me"
-                className={`btn btn-sm btn-icon ml-auto ${remindAt ? "btn-primary" : ""}`}
-                onClick={() => setPicking(!picking)}
-              >
-                <Bell className="size-3.5" />
-              </button>
-            )}
-            {pinsEnabled && (
-              <button
-                aria-pressed={draft.pinned}
-                title={draft.pinned ? "Unpin" : "Keep at the front of the shelf"}
-                className={`btn btn-sm ${draft.task && reminders ? "" : "ml-auto"} ${draft.pinned ? "btn-primary" : ""}`}
-                onClick={() => setDraft({ ...draft, pinned: !draft.pinned })}
-              >
-                <PinLine className="size-3" />
-                {draft.pinned ? "Pinned" : "Pin"}
-              </button>
-            )}
-          </div>
-
           <textarea
             ref={pad}
-            rows={2}
+            rows={1}
             value={draft.text}
             onChange={(e) => type(e.target.value)}
             onKeyDown={onPadKey}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             placeholder={draft.task ? "What needs doing?" : "Write a note"}
-            className="pad-scroll mr-1 min-h-0 resize-none motion-safe:transition-[height] motion-safe:duration-150 bg-transparent py-2 pr-2 pl-3 text-[13px] leading-[18px] outline-none placeholder:text-[#2a1d00]/60"
+            className="pad-scroll mr-1 min-h-0 resize-none motion-safe:transition-[height] motion-safe:duration-150 bg-transparent pt-2.5 pb-1.5 pr-2 pl-3 text-[13px] leading-[18px] outline-none placeholder:text-[#2a1d00]/60"
           />
 
           {picking && (
@@ -314,19 +272,19 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
               onClose={() => setPicking(false)}
             />
           )}
-          {remindAt && (
-            <button
-              title="Remove the reminder"
-              className="mx-3 mb-1 flex h-[22px] shrink-0 items-center gap-1.5 self-start rounded bg-ink/15 px-1.5 text-[11px] font-semibold hover:bg-ink/25"
-              onClick={() => setDraft({ ...draft, remindAt: undefined, noTime: true })}
-            >
-              <Bell className="size-3" />
-              {whenLabel(remindAt)}
-              <Close className="size-2" />
-            </button>
-          )}
           {(ready || draft.id || draft.tags.length > 0) && (
             <div className="no-scrollbar flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-3 text-[11px]">
+              {remindAt && (
+                <button
+                  title="Remove the reminder"
+                  className="mr-1 flex h-5 shrink-0 items-center gap-1.5 rounded bg-ink/15 px-1.5 font-semibold hover:bg-ink/25"
+                  onClick={() => setDraft({ ...draft, remindAt: undefined, noTime: true })}
+                >
+                  <Bell className="size-3" />
+                  {whenLabel(remindAt)}
+                  <Close className="size-2" />
+                </button>
+              )}
               {draft.tags.map((t) => (
                 <button
                   key={t}
@@ -365,20 +323,60 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
             </div>
           )}
 
-          <div className="flex shrink-0 items-center gap-1.5 p-2 pt-1">
+          <div className="flex shrink-0 items-center gap-1.5 p-2 pt-0.5">
+            <div role="radiogroup" aria-label="Type" className="seg">
+              {[false, true].map((task) => (
+                <button
+                  key={String(task)}
+                  role="radio"
+                  aria-checked={draft.task === task}
+                  className={draft.task === task ? "is-on" : ""}
+                  onClick={() => {
+                    setDraft({ ...draft, task });
+                    pad.current?.focus();
+                  }}
+                >
+                  {task ? <TaskCheck className="size-3" /> : <Pencil className="size-3" />}
+                  {task ? "Task" : "Note"}
+                </button>
+              ))}
+            </div>
+            {draft.task && reminders && (
+              <button
+                aria-expanded={picking}
+                aria-label="Remind me"
+                title="Remind me"
+                className={`btn btn-sm btn-icon ${remindAt ? "btn-primary" : ""}`}
+                onClick={() => setPicking(!picking)}
+              >
+                <Bell className="size-3.5" />
+              </button>
+            )}
+            {pinsEnabled && (
+              <button
+                aria-pressed={draft.pinned}
+                title={draft.pinned ? "Unpin" : "Keep at the front of the shelf"}
+                className={`btn btn-sm ${draft.pinned ? "btn-primary" : ""}`}
+                onClick={() => setDraft({ ...draft, pinned: !draft.pinned })}
+              >
+                <PinLine className="size-3" />
+                {draft.pinned ? "Pinned" : "Pin"}
+              </button>
+            )}
+            <span className="flex-1" />
             {(draft.id || ready) && (
               <button className="btn btn-quiet px-2" onClick={clear}>
                 {draft.id ? "Cancel" : "Clear"}
               </button>
             )}
             {lines.length > 1 && (
-              <button title="Save every line as its own task" className="btn ml-auto px-2" onClick={() => void saveEach()}>
+              <button title="Save every line as its own task" className="btn px-2" onClick={() => void saveEach()}>
                 Add {lines.length} tasks
               </button>
             )}
             <button
               disabled={!ready || saving}
-              className={`btn btn-primary ${lines.length > 1 ? "px-2" : "ml-auto"}`}
+              className={`btn btn-primary ${lines.length > 1 ? "px-2" : ""}`}
               onClick={() => void save()}
             >
               {draft.id ? "Save changes" : draft.task ? (lines.length > 1 ? "Add as one" : "Add task") : "Save note"}
@@ -418,7 +416,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.18 }}
-                  className={`group relative flex items-start gap-2 rounded-lg py-1.5 pr-1 pl-2 ${draft.id === item.id ? "bg-ink/[0.12]" : "hover:bg-ink/[0.07]"}`}
+                  className={`group relative flex items-start gap-2 rounded-lg py-1.5 pr-1 pl-1.5 ${draft.id === item.id ? "bg-ink/[0.12]" : "hover:bg-ink/[0.07]"}`}
                 >
                   {item.kind === "task" ? (
                     <button
@@ -455,7 +453,7 @@ export default function NotesView({ items, shortcuts, pinsEnabled, reminders, an
                       ))}
                     </span>
                   </button>
-                  <span className="flex shrink-0 gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <span className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <RowButton
                       label="Copy"
                       onClick={() =>
@@ -522,7 +520,7 @@ function TimePicker({ value, onPick, onClose }: { value?: number; onPick: (at: n
   ];
   const time = new Date(custom).getTime();
   return (
-    <div ref={box} role="dialog" aria-label="Remind me" className="absolute inset-x-2 top-10 z-20 rounded-lg bg-[#fff1cc] p-1 text-[12px] shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
+    <div ref={box} role="dialog" aria-label="Remind me" className="absolute top-2 right-2 z-30 w-[250px] rounded-lg bg-[#fff1cc] p-1 text-[12px] shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
       {options.map(([label, ms]) => (
         <button key={label} className="flex w-full items-center rounded-[5px] px-2 py-1 text-left hover:bg-ink hover:text-[#ffc54d]" onClick={() => onPick(ms)}>
           {label}

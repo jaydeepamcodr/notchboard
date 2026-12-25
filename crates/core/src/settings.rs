@@ -32,7 +32,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 3,
+            version: 4,
             general: General::default(),
             notch: Notch::default(),
             confirm: Confirm::default(),
@@ -100,7 +100,7 @@ impl Default for Notch {
             theme: "dark".into(),
             accent_color: "#FFB224".into(),
             animation: "spring".into(),
-            layout: "row".into(),
+            layout: "grid".into(),
         }
     }
 }
@@ -343,7 +343,7 @@ impl Settings {
             n.display = "builtin".into();
         }
         if !matches!(n.layout.as_str(), "row" | "grid") {
-            n.layout = "row".into();
+            n.layout = "grid".into();
         }
         self.confirm.duration_ms = self.confirm.duration_ms.clamp(800, 3000);
         if !DURATIONS_CLEAR.contains(&self.privacy.auto_clear_sec) {
@@ -396,6 +396,11 @@ impl Settings {
             }
             out.version = 3;
         }
+        if out.version < 4 {
+            // One row was the default before the shelf got its side list.
+            out.notch.layout = "grid".into();
+            out.version = 4;
+        }
         out
     }
 }
@@ -408,7 +413,7 @@ mod tests {
     fn old_default_accent_becomes_brand() {
         let old = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#0A84FF"}}"##);
         assert_eq!(old.notch.accent_color, "#FFB224");
-        assert_eq!(old.version, 3);
+        assert_eq!(old.version, 4);
         let custom = Settings::from_json(r##"{"version":1,"notch":{"accentColor":"#30D158"}}"##);
         assert_eq!(custom.notch.accent_color, "#30D158");
         let chosen = Settings::from_json(r##"{"version":2,"notch":{"accentColor":"#0A84FF"}}"##);
@@ -423,6 +428,12 @@ mod tests {
         assert_eq!((pro.history.max_items, pro.history.search), (500, false));
         let chosen = Settings::from_json(r#"{"version":3,"history":{"maxItems":10}}"#);
         assert_eq!(chosen.history.max_items, 10);
+    }
+
+    #[test]
+    fn two_rows_became_the_default() {
+        assert_eq!(Settings::from_json(r#"{"version":3,"notch":{"layout":"row"}}"#).notch.layout, "grid");
+        assert_eq!(Settings::from_json(r#"{"version":4,"notch":{"layout":"row"}}"#).notch.layout, "row");
     }
 
     #[test]

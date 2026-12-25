@@ -16,12 +16,12 @@ export default function NotchTab({ s, update, pro }: TabProps) {
       </Section>
 
       <Section title="Look" note={pro ? undefined : "Themes and accent colours are part of Pro."}>
-        <Row label="Card layout">
+        <Row label="Cards">
           <Select
             value={n.layout}
             options={[
-              { value: "row", label: "One row" },
-              { value: "grid", label: "Two rows" },
+              { value: "grid", label: "Small, two rows" },
+              { value: "row", label: "Large, one row" },
             ]}
             onChange={(v) => update((d) => void (d.notch.layout = v))}
           />

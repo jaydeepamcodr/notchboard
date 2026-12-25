@@ -10,12 +10,14 @@ import { onColor } from "../../components/brand";
 import { Bell, Copy, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
 import { canOpen, isImageFile, type MenuAction } from "./ContextMenu";
 
-export const CARD_W = 150;
+export const CARD_W = 190;
 export const GRID_W = 136;
 
 interface Props {
   item: Item;
   selected: boolean;
+  /** Mark the selected card softly: the keyboard isn't being used. */
+  quiet: boolean;
   number?: number;
   compact: boolean;
   width: number;
@@ -39,7 +41,7 @@ interface Props {
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError }: Props) {
+function Card({ item, selected, quiet, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, clickPastes, onQuick, onSource, onError }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -126,7 +128,7 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
         width,
         height,
         background: swatch ?? (paper ? "#ffc54d" : denim ? "var(--color-denim)" : "var(--card)"),
-        boxShadow: selected ? `0 0 0 2px var(--accent)${solid ? ", inset 0 0 0 2px rgba(18,19,28,0.7)" : ""}` : "var(--card-shadow)",
+        boxShadow: selected && !quiet ? `0 0 0 2px var(--accent)${solid ? ", inset 0 0 0 2px rgba(18,19,28,0.7)" : ""}` : "var(--card-shadow)",
         outline: picked ? `1.5px dashed ${paper ? "#2a1d00" : swatch ? onColor(swatch) : "var(--accent)"}` : undefined,
         outlineOffset: picked ? -5 : undefined,
       }}
@@ -191,14 +193,20 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
       )}
       {!picked && number === undefined && (
         <div
-          className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded-[9px] bg-(--popover) p-1 text-ink opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.3)] transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+          className={`absolute flex items-center gap-1 bg-(--popover) text-ink opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.3)] transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${compact ? "right-1 bottom-1 rounded-lg p-0.5" : "inset-x-1.5 bottom-1.5 rounded-[9px] p-1"}`}
           onMouseDown={(e) => e.stopPropagation()}
           onMouseUp={(e) => e.stopPropagation()}
         >
-          <button className="btn btn-sm btn-primary min-w-0 flex-1" title={clickPastes ? "Copy only (a click on the card pastes it)" : "Paste into the app you were using"} onClick={() => onQuick(clickPastes ? "copy" : "paste")}>
-            {!openable && !compact && (clickPastes ? <Copy className="size-3.5" /> : <PasteIn className="size-3.5" />)}
-            {clickPastes ? "Copy" : "Paste"}
-          </button>
+          {compact ? (
+            <QuickButton label={clickPastes ? "Copy" : "Paste"} onClick={() => onQuick(clickPastes ? "copy" : "paste")}>
+              {clickPastes ? <Copy className="size-3.5" /> : <PasteIn className="size-3.5" />}
+            </QuickButton>
+          ) : (
+            <button className="btn btn-sm btn-primary min-w-0 flex-1" title={clickPastes ? "Copy only (a click on the card pastes it)" : "Paste into the app you were using"} onClick={() => onQuick(clickPastes ? "copy" : "paste")}>
+              {!openable && (clickPastes ? <Copy className="size-3.5" /> : <PasteIn className="size-3.5" />)}
+              {clickPastes ? "Copy" : "Paste"}
+            </button>
+          )}
           {openable && (
             <QuickButton label={item.kind === "link" ? "Open link" : "Open"} onClick={() => onQuick("open")}>
               <OpenOut className="size-3.5" />
@@ -209,7 +217,7 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
               <ScanText className="size-3.5" />
             </QuickButton>
           )}
-          {pinsEnabled && !readable && !(compact && openable) && (
+          {pinsEnabled && !readable && (
             <QuickButton label={item.pinned ? "Unpin" : "Pin"} on={item.pinned} onClick={() => onQuick("pin")}>
               <PinLine className="size-3.5" />
             </QuickButton>
@@ -249,7 +257,7 @@ function clampLines(n: number) {
 function textSize(text: string, compact: boolean): { className: string; lines: number } {
   const rows = text.trim().split("\n").length;
   const n = rows > 4 ? Infinity : rows > 2 ? Math.max(text.trim().length, 15) : text.trim().length;
-  if (compact) return n <= 24 ? { className: "text-[14px] leading-[18px] font-semibold", lines: 2 } : { className: "text-[11px] leading-[15px]", lines: 3 };
+  if (compact) return n <= 24 ? { className: "text-[14px] leading-[18px] font-semibold", lines: 3 } : { className: "text-[12px] leading-4", lines: 4 };
   if (n <= 14) return { className: "text-[22px] leading-[26px] font-semibold tracking-tight", lines: 4 };
   if (n <= 60) return { className: "text-[15px] leading-5 font-medium", lines: 6 };
   return { className: "text-[12px] leading-4", lines: 8 };
@@ -264,17 +272,15 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
           <span className="font-mono text-[14px] leading-5 font-semibold break-all">{revealed}</span>
         ) : (
           <span className="flex flex-wrap gap-1.5" aria-label="Hidden">
-            <span className="h-4 w-14 rounded-[3px] bg-ink" />
-            <span className="h-4 w-9 rounded-[3px] bg-ink" />
-            {!compact && <span className="h-4 w-20 rounded-[3px] bg-ink" />}
+            <span className="h-3 w-14 rounded-[3px] bg-ink/30" />
+            <span className="h-3 w-9 rounded-[3px] bg-ink/30" />
+            {!compact && <span className="h-3 w-20 rounded-[3px] bg-ink/30" />}
           </span>
         )}
-        {!compact && (
-          <span className="flex gap-1.5 text-[11px] leading-[15px] text-ink/70">
-            <LockLine className="mt-px size-3 shrink-0" />
-            {revealed !== null ? "Hides in 5s" : left !== null ? `Click to reveal. Gone in ${left}s` : "Click to reveal"}
-          </span>
-        )}
+        <span className="flex gap-1.5 text-[11px] leading-[15px] text-ink/70">
+          <LockLine className="mt-px size-3 shrink-0" />
+          {revealed !== null ? "Hides in 5s" : left !== null ? `Click to reveal. Gone in ${left}s` : "Click to reveal"}
+        </span>
       </div>
     );
   }
@@ -338,24 +344,26 @@ function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; th
     }
     case "code":
       return (
-        <pre style={clampLines(compact ? 3 : 9)} className="m-0 font-mono text-[10px] leading-[14px] whitespace-pre">
+        <pre style={clampLines(compact ? 4 : 11)} className="m-0 font-mono text-[10px] leading-[14px] whitespace-pre">
           {item.snippet}
         </pre>
       );
     case "task": {
       const size = item.snippet.trim().includes("\n") ? { className: "text-[12px] leading-4" } : textSize(item.snippet, true);
       return (
-        <label className="flex min-h-0 items-start gap-2" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
-          <input type="checkbox" checked={item.done} onChange={onToggleTask} className="peer sr-only" />
-          <span className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border-[1.5px] transition-colors ${item.done ? "border-[var(--accent)] bg-[var(--accent)]" : "border-ink/50"}`}>
-            <svg viewBox="0 0 16 16" className="size-3 text-[var(--on-accent)]" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <motion.path d="m3 8.5 3.2 3.2L13 4.6" initial={false} animate={{ pathLength: item.done ? 1 : 0, opacity: item.done ? 1 : 0 }} transition={{ duration: 0.2 }} />
-            </svg>
-          </span>
+        <div className="flex min-h-0 items-start gap-2">
+          <label className="-m-1.5 shrink-0 p-1.5" aria-label="Done" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
+            <input type="checkbox" checked={item.done} onChange={onToggleTask} className="peer sr-only" />
+            <span className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border-[1.5px] transition-colors ${item.done ? "border-[var(--accent)] bg-[var(--accent)]" : "border-ink/50"}`}>
+              <svg viewBox="0 0 16 16" className="size-3 text-[var(--on-accent)]" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <motion.path d="m3 8.5 3.2 3.2L13 4.6" initial={false} animate={{ pathLength: item.done ? 1 : 0, opacity: item.done ? 1 : 0 }} transition={{ duration: 0.2 }} />
+              </svg>
+            </span>
+          </label>
           <span style={clampLines(compact ? 3 : 8)} className={`whitespace-pre-line wrap-anywhere ${size.className} transition-opacity ${item.done ? "line-through opacity-55" : ""}`}>
             {item.snippet}
           </span>
-        </label>
+        </div>
       );
     }
     default: {
