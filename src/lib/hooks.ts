@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { getSettings, licenseStatus, setSettings as saveSettings } from "./api";
+import { fileThumb, getSettings, licenseStatus, setSettings as saveSettings } from "./api";
 import { onLicense, onSettings, subscribeAll } from "./events";
-import type { LicenseStatus, Settings } from "./types";
+import type { FileThumb, Item, LicenseStatus, Settings } from "./types";
 
 /** Live settings plus an updater that saves a modified copy. */
 export function useSettings() {
@@ -73,4 +73,28 @@ export function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: s
     }
     el.style.height = to;
   }, [ref, value, max]);
+}
+
+const thumbs = new Map<string, FileThumb>();
+
+/** The picture Finder shows for a file card. Kept while the app runs. */
+export function useFileThumb(item: Item, large = false): FileThumb | null {
+  const key = `${item.id}${large ? ":large" : ""}`;
+  const wanted = item.kind === "file" && item.files.some((f) => f.exists);
+  const [thumb, setThumb] = useState<FileThumb | null>(thumbs.get(key) ?? null);
+  useEffect(() => {
+    if (!wanted || thumbs.has(key)) return setThumb(thumbs.get(key) ?? null);
+    let live = true;
+    fileThumb(item.id, large)
+      .then((t) => {
+        if (!t) return;
+        if (!large) thumbs.set(key, t);
+        if (live) setThumb(t);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key, wanted, item.id, large]);
+  return thumb;
 }

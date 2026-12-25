@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::crypto::Cipher;
 use crate::text;
+use crate::images::is_image_name;
 use crate::types::Kind;
 
 pub const LARGE_TEXT: usize = 1024 * 1024;
@@ -582,7 +583,7 @@ impl Store {
         match filter {
             "text" => " AND kind = 'text'",
             "link" | "links" => " AND kind = 'link'",
-            "image" | "images" => " AND kind = 'image'",
+            "image" | "images" => " AND kind IN ('image','file')",
             "file" | "files" => " AND kind = 'file'",
             "code" => " AND kind = 'code'",
             "color" | "colors" => " AND kind = 'color'",
@@ -606,6 +607,9 @@ impl Store {
         sql.push_str(" ORDER BY pinned DESC, CASE WHEN pinned = 1 THEN pin_order END ASC, last_used_at DESC");
         let search = q.query.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
         let limit = if q.limit == 0 { 200 } else { q.limit };
+        // Image files belong here too, but their names may be encrypted, so they are picked out below.
+        let images = matches!(q.filter.as_str(), "image" | "images");
+        let search = search.or(images.then(String::new));
         if search.is_none() {
             sql.push_str(&format!(" LIMIT {limit} OFFSET {}", q.offset));
         } else {
@@ -627,6 +631,9 @@ impl Store {
                 let mut skipped = 0;
                 for r in &rows {
                     let it = self.to_item(r, &mut icons);
+                    if images && it.kind == Kind::File && !matches!(it.files.as_slice(), [f] if is_image_name(&f.name)) {
+                        continue;
+                    }
                     let full_text = if it.sensitive { String::new() } else { it.snippet.to_lowercase() };
                     let hay = [
                         full_text,
@@ -1318,6 +1325,26 @@ mod tests {
         assert_eq!(q("safari", "all"), 3);
         assert_eq!(q("safari", "link"), 1);
         assert_eq!(q("nothing", "all"), 0);
+    }
+
+    #[test]
+    fn image_files_are_listed_with_images() {
+        let (s, _t) = store();
+        for (i, name) in ["/a/photo.JPG", "/a/report.pdf"].iter().enumerate() {
+            let files = vec![name.to_string()];
+            s.insert(
+                NewItem { kind: Some(Kind::File), files: files.clone(), hash: hash_content(Kind::File, None, &files, None), ..Default::default() },
+                true,
+                i as i64,
+            )
+            .unwrap();
+        }
+        let names = |filter: &str| {
+            let q = ListQuery { filter: filter.into(), limit: 10, ..Default::default() };
+            s.list(&q, 10).unwrap().iter().map(|i| i.files[0].name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("images"), ["photo.JPG"]);
+        assert_eq!(names("files").len(), 2);
     }
 
     #[test]

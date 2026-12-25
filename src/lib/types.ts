@@ -167,6 +167,12 @@ export interface Item {
   remindAt?: number;
 }
 
+export interface FileThumb {
+  src: string;
+  /** Only the file type's icon. */
+  icon: boolean;
+}
+
 export interface Reminder {
   id: string;
   text: string;

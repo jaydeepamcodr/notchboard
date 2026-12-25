@@ -10,7 +10,7 @@ import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, Qu
 import { accentStyle, Logo, Stitch } from "../../components/brand";
 import { Gear, InOrder, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
-import ContextMenu, { type MenuAction } from "./ContextMenu";
+import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
@@ -272,7 +272,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           const f = colorFormats(item.meta.hex ?? item.preview);
           if (f) await api.copyText(a === "copyRgb" ? f.rgb : f.hsl);
         }
-        else if (a === "openLink") await api.openLink(item.id);
+        else if (a === "open") await (item.kind === "link" ? api.openLink(item.id) : api.openItem(item.id));
         else if (a === "reveal") await api.revealItem(item.id);
         else if (a === "copyPath") {
           await api.copyFilePath(item.id);
@@ -385,6 +385,14 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       if (!pro) handleError("pro_required");
       else if (!s.history.numberPaste) say("Turn on ⌘1–9 paste in Settings → Clipboard.");
       else if (item) void act(item, "paste");
+      return;
+    }
+    if (e.metaKey && e.key.toLowerCase() === "o") {
+      const target = preview ?? (padView ? null : items[selected]);
+      if (target && canOpen(target)) {
+        e.preventDefault();
+        void act(target, "open");
+      }
       return;
     }
     if (e.metaKey && e.key === ",") {
@@ -780,7 +788,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
           </motion.div>
         )}
       </AnimatePresence>
-      {preview && <Preview item={preview} onClose={() => setPreview(null)} />}
+      {preview && <Preview item={preview} onOpen={() => void act(preview, "open")} onClose={() => setPreview(null)} />}
       {menu && (
         <ContextMenu
           item={menu.item}

@@ -9,7 +9,7 @@ export type MenuAction =
   | "pastePlain"
   | "pin"
   | "preview"
-  | "openLink"
+  | "open"
   | "reveal"
   | "copyPath"
   | "delete"
@@ -48,6 +48,7 @@ interface Props {
   onClose: () => void;
 }
 
+export const canOpen = (i: Item) => !i.sensitive && (i.kind === "link" || i.kind === "image" || (i.kind === "file" && i.files.some((f) => f.exists)));
 export const isImageFile = (i: Item) => i.kind === "file" && i.files.length === 1 && /\.(png|jpe?g|heic|tiff?|gif|webp)$/i.test(i.files[0].name);
 
 export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections, notes, replies, fixes, imageText, onAction, onClose }: Props) {
@@ -139,7 +140,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
           </>
         ))}
       {entry("Preview", "preview", { hint: "Space" })}
-      {item.kind === "link" && entry("Open Link", "openLink")}
+      {canOpen(item) && entry(item.kind === "link" ? "Open Link" : "Open", "open", { hint: "⌘O" })}
       {files && entry("Show in Finder", "reveal")}
       {item.kind === "file" && entry("Copy File Path", "copyPath")}
       {imageText && (item.kind === "image" || isImageFile(item)) && entry(pro ? "Copy Text from Image" : "Copy Text from Image (Pro)", "imageText")}

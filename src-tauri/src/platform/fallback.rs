@@ -73,6 +73,10 @@ pub fn activate_pid(_pid: i32) -> bool {
     false
 }
 
+pub fn file_thumbnail(_path: &str, _size: f64) -> Option<(Vec<u8>, bool)> {
+    None
+}
+
 pub fn app_icon(_bundle: &str) -> Option<Vec<u8>> {
     None
 }

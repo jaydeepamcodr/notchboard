@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import { getItemFull } from "../../lib/api";
+import { useFileThumb } from "../../lib/hooks";
 import type { FullView, Item } from "../../lib/types";
+import { canOpen } from "./ContextMenu";
 
-export default function Preview({ item, onClose }: { item: Item; onClose: () => void }) {
+export default function Preview({ item, onOpen, onClose }: { item: Item; onOpen: () => void; onClose: () => void }) {
   const [full, setFull] = useState<FullView | null | undefined>(undefined);
+
+  const thumb = useFileThumb(item, true);
 
   useEffect(() => {
     let live = true;
@@ -24,7 +28,12 @@ export default function Preview({ item, onClose }: { item: Item; onClose: () => 
             · {item.meta.width}×{item.meta.height}
           </span>
         )}
-        <button className="btn btn-sm ml-auto" onClick={onClose}>
+        {canOpen(item) && (
+          <button className="btn btn-sm btn-primary ml-auto" title="⌘O" onClick={onOpen}>
+            Open
+          </button>
+        )}
+        <button className={`btn btn-sm ${canOpen(item) ? "" : "ml-auto"}`} onClick={onClose}>
           Close (Space)
         </button>
       </div>
@@ -33,18 +42,21 @@ export default function Preview({ item, onClose }: { item: Item; onClose: () => 
         {full === null && <span className="text-ink/55">This item is no longer available.</span>}
         {full?.image ? (
           <img src={full.image} alt="" className="mx-auto max-h-full object-contain" />
-        ) : full?.text !== undefined ? (
+        ) : full && full.text != null ? (
           <pre className={`m-0 break-words whitespace-pre-wrap ${item.kind === "code" ? "font-mono text-[11px]" : "font-sans"}`}>
             {item.sensitive ? "••••••  (click the card to reveal)" : full.text}
           </pre>
         ) : item.files.length > 0 ? (
-          <ul className="m-0 list-none space-y-1 p-0">
-            {item.files.map((f) => (
-              <li key={f.path} className={f.exists ? "" : "text-bad"}>
-                {f.path} {f.exists ? "" : "(missing)"}
-              </li>
-            ))}
-          </ul>
+          <div className="flex h-full gap-3">
+            {thumb && <img src={thumb.src} alt="" className={`h-full min-w-0 object-contain ${thumb.icon ? "max-w-[120px]" : "max-w-[60%] rounded"}`} />}
+            <ul className="m-0 min-w-0 flex-1 list-none space-y-1 overflow-y-auto p-0 wrap-anywhere">
+              {item.files.map((f) => (
+                <li key={f.path} className={f.exists ? "" : "text-bad"}>
+                  {f.path} {f.exists ? "" : "(missing)"}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </div>
     </div>

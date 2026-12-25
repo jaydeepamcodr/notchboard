@@ -33,6 +33,11 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 const now = Date.now();
+const PAGE =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='453' height='640'><rect width='453' height='640' fill='#fff'/><text x='40' y='80' font-size='40' font-family='sans-serif'>Invoice</text><g fill='#ccc'><rect x='40' y='130' width='370' height='14'/><rect x='40' y='165' width='330' height='14'/><rect x='40' y='200' width='350' height='14'/></g></svg>`,
+  );
 const SWATCH =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
@@ -54,6 +59,8 @@ let items: Item[] = [
   mk({ kind: "image", preview: "1200×800", thumb: SWATCH, sourceName: "Preview", meta: { width: 1200, height: 800 } }, 8),
   mk({ kind: "code", preview: "fn main() { println!(\"hi\"); }", snippet: "fn main() {\n    println!(\"hi\");\n}", sourceName: "Code", meta: { lines: 3 } }, 15),
   mk({ kind: "color", preview: "#FF5733", snippet: "#FF5733", sourceName: "Figma", meta: { hex: "#FF5733" } }, 30),
+  mk({ kind: "file", preview: "holiday-photo.jpeg", files: [{ path: "/Users/me/holiday-photo.jpeg", name: "holiday-photo.jpeg", exists: true }], sourceName: "Finder" }, 41),
+  mk({ kind: "file", preview: "website.zip", files: [{ path: "/Users/me/website.zip", name: "website.zip", exists: true }], sourceName: "Finder" }, 43),
   mk({ kind: "file", preview: "Invoice-December.pdf", files: [{ path: "/Users/me/Invoice-December.pdf", name: "Invoice-December.pdf", exists: true }], sourceName: "Finder" }, 45),
   mk({ kind: "task", preview: "call bank", snippet: "call bank", pinned: true, tags: ["home"] }, 60),
   mk({ kind: "note", preview: "idea: notch timer", snippet: "idea: notch timer" }, 90),
@@ -96,6 +103,7 @@ function list(q: ListQuery): Item[] {
   else if (q.filter === "pinned") out = out.filter((i) => i.pinned);
   else if (q.filter === "replies") out = out.filter((i) => i.kind === "reply");
   else if (q.filter === "all") out = out.filter((i) => i.kind !== "reply");
+  else if (q.filter === "image") out = out.filter((i) => i.kind === "image" || /\.(png|jpe?g)$/.test(i.files[0]?.name ?? ""));
   else out = out.filter((i) => i.kind === q.filter);
   if (q.collectionId) out = out.filter((i) => i.collectionId === q.collectionId);
   if (q.query) {
@@ -128,7 +136,11 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r(list(a.query));
     case "get_item_full": {
       const it = items.find((i) => i.id === a.id);
-      return r(it ? { text: it.snippet, image: it.thumb } : null);
+      return r(it ? { text: it.files.length || it.thumb ? null : it.snippet, image: it.thumb ?? null } : null);
+    }
+    case "file_thumb": {
+      const name = items.find((i) => i.id === a.id)?.files[0]?.name ?? "";
+      return r(name.endsWith(".zip") ? { src: SWATCH, icon: true } : name.endsWith(".pdf") ? { src: PAGE, icon: false } : { src: SWATCH, icon: false });
     }
     case "copy_item":
     case "paste_item": {

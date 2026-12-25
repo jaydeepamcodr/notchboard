@@ -233,7 +233,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   guarded by `respondsToSelector`), write, schedule clear (only if changeCount unchanged). `input.rs` — Accessibility check/request
   (`CGPreflightPostEventAccess`/`CGRequestPostEventAccess`), post ⌘V (keycode 9). `apps.rs` — frontmost pid, activate pid/self,
   app icons, running apps, fullscreen detection (`CGWindowListCopyWindowInfo` bounds vs screen). `feedback.rs` — haptics + NSSound.
-  `ocr.rs` — on-device text recognition (Vision). `clipboard.rs` also reads drops (drag pasteboard) and snapshots/restores the clipboard.
+  `ocr.rs` — on-device text recognition (Vision). `thumbs.rs` — file previews (QuickLook), made on demand, never stored. `clipboard.rs` also reads drops (drag pasteboard) and snapshots/restores the clipboard.
   `secrets.rs` — Keychain get/set/delete.
 - `capabilities/default.json` (notch window: core + `drag:default`), `capabilities/settings.json` (settings + onboarding:
   core + `dialog:allow-open/save/message`). `tauri.conf.json` — windows, CSP, bundle, updater placeholder.
@@ -265,14 +265,14 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
-items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, copy_item(id, plain?), paste_item(id, plain?),
+items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
               paste_index(index), delete_item, pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
               toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
 reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
 tools:        save_reply(reply{id?,name,text}), copy_image_text(id), fix_text(id, fix)
 queue:        queue_get, queue_start, queue_set(ids), queue_clear
 collections:  get_collections, save_collection(collection; empty id = new), delete_collection
-drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, reveal_item
+drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, open_item(id), reveal_item
 shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors
 permissions:  check_permissions → {accessibility, clipboard: granted|ask|denied|default}, request_accessibility,
               open_system_settings(accessibility|automation|clipboard), running_apps
@@ -280,7 +280,7 @@ licence:      license_status, license_activate(key), license_deactivate, open_bu
 export:       set_notion_token(token; empty clears), has_notion_token, test_export, export_history(path), import_history(path)
 app:          open_settings(tab?), check_update, install_update
 ```
-Filters: `all text link image file code notes replies pinned` (`notes` = notes + tasks).
+Filters: `all text link image file code notes replies pinned` (`notes` = notes + tasks; `image` also lists single image files).
 
 Events Rust → UI: `clip:confirm`, `items:changed`, `collections:changed`, `settings:changed`, `pause:changed`,
 `geometry:changed`, `fullscreen:changed`, `shelf:open {via}`, `shelf:close`, `license:changed`, `shortcuts:errors`,
@@ -313,7 +313,7 @@ On activation, search + collections are switched on and history goes to 500 item
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · Space preview · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
+setting; numbers show while ⌘ is held) · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘F search (Pro) ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
 Start typing to search (Pro) · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Paste / Open / Pin / Delete.
 Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitch several cards into one copy, right-click menu, drag out.

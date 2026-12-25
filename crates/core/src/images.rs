@@ -31,6 +31,12 @@ pub fn process(bytes: &[u8], keep_original: bool) -> Option<Processed> {
     Some(Processed { png, thumb, width: w, height: h })
 }
 
+const IMAGE_FILES: [&str; 8] = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"];
+
+pub fn is_image_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| IMAGE_FILES.contains(&ext.to_lowercase().as_str()))
+}
+
 /// Small square PNG for app icons.
 pub fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(bytes).ok()?;

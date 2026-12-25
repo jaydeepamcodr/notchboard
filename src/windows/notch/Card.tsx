@@ -3,11 +3,12 @@ import { motion } from "motion/react";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { errorText, getItemFull, prepareDrag, shelfSetInteractive } from "../../lib/api";
 import { ago, bytes, whenLabel } from "../../lib/format";
+import { useFileThumb } from "../../lib/hooks";
 import { isTauri } from "../../lib/tauri";
-import type { Item } from "../../lib/types";
+import type { FileThumb, Item } from "../../lib/types";
 import { onColor } from "../../components/brand";
 import { Bell, LockLine, OpenOut, PasteIn, Pin, PinLine, ScanText, Trash } from "../../components/icons";
-import { isImageFile, type MenuAction } from "./ContextMenu";
+import { canOpen, isImageFile, type MenuAction } from "./ContextMenu";
 
 export const CARD_W = 150;
 export const GRID_W = 136;
@@ -98,13 +99,16 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
     onActivate(e);
   }
 
-  const picture = item.kind === "image" && !item.sensitive && !!item.thumb;
+  const thumb = useFileThumb(item);
+  const cover = item.kind === "image" && !item.sensitive ? item.thumb : thumb && !thumb.icon && !missing ? thumb.src : undefined;
+  const picture = !!cover;
+  const page = picture && item.kind === "file" && !isImageFile(item);
   const swatch = item.kind === "color" && !item.sensitive ? item.meta.hex ?? item.preview : null;
   const paper = item.kind === "note" && !item.sensitive;
   const denim = item.kind === "code" && !item.sensitive;
   const solid = paper || swatch !== null;
   const readable = imageText && !missing && (item.kind === "image" || isImageFile(item));
-  const extra = item.kind === "link" || readable;
+  const openable = canOpen(item);
   const fresh = Date.now() - item.createdAt < 1500;
   const enter = dealDelay !== null ? { opacity: 0, y: -26, rotate: -2 } : animated && fresh ? { opacity: 0, y: -30, scale: 0.85 } : false;
 
@@ -141,13 +145,13 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
     >
       {picture && (
         <>
-          <img src={item.thumb} alt="" className="absolute inset-0 size-full object-cover" draggable={false} />
-          <span className="absolute inset-x-0 bottom-0 h-12 bg-[linear-gradient(transparent,rgba(0,0,0,0.7))]" />
+          <img src={cover} alt="" className={`absolute inset-0 size-full object-cover ${page ? "bg-white object-top" : ""}`} draggable={false} />
+          <span className={`absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,rgba(0,0,0,0.75)_60%)] ${item.kind === "file" ? (compact ? "h-16" : "h-24") : "h-12"}`} />
         </>
       )}
-      <Body item={item} revealed={revealed} compact={compact} onToggleTask={onToggleTask} />
+      <Body item={item} thumb={missing ? null : thumb} revealed={revealed} compact={compact} onToggleTask={onToggleTask} />
       <div
-        className={`relative mt-auto flex items-center gap-1.5 pt-1.5 text-[10px] leading-3 ${paper || swatch || picture ? "opacity-85" : "opacity-65"}`}
+        className={`relative ${picture && item.kind === "file" ? "" : "mt-auto"} flex items-center gap-1.5 pt-1.5 text-[10px] leading-3 ${paper || swatch || picture ? "opacity-85" : "opacity-65"}`}
         style={swatch ? { color: onColor(swatch) } : undefined}
       >
         {item.sourceIcon && <img src={item.sourceIcon} alt="" className="size-3.5 shrink-0" draggable={false} />}
@@ -177,20 +181,20 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
           onMouseUp={(e) => e.stopPropagation()}
         >
           <button className="btn btn-sm btn-primary min-w-0 flex-1" title="Paste into the app you were using" onClick={() => onQuick("paste")}>
-            {!extra && !compact && <PasteIn className="size-3.5" />}
+            {!openable && !compact && <PasteIn className="size-3.5" />}
             Paste
           </button>
-          {item.kind === "link" && (
-            <QuickButton label="Open link" onClick={() => onQuick("openLink")}>
+          {openable && (
+            <QuickButton label={item.kind === "link" ? "Open link" : "Open"} onClick={() => onQuick("open")}>
               <OpenOut className="size-3.5" />
             </QuickButton>
           )}
-          {readable && (
+          {readable && !compact && (
             <QuickButton label="Copy text from image" onClick={() => onQuick("imageText")}>
               <ScanText className="size-3.5" />
             </QuickButton>
           )}
-          {pinsEnabled && !(compact && extra) && (
+          {pinsEnabled && !readable && !(compact && openable) && (
             <QuickButton label={item.pinned ? "Unpin" : "Pin"} on={item.pinned} onClick={() => onQuick("pin")}>
               <PinLine className="size-3.5" />
             </QuickButton>
@@ -236,7 +240,7 @@ function textSize(text: string, compact: boolean): { className: string; lines: n
   return { className: "text-[12px] leading-4", lines: 8 };
 }
 
-function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed: string | null; compact: boolean; onToggleTask: () => void }) {
+function Body({ item, thumb, revealed, compact, onToggleTask }: { item: Item; thumb: FileThumb | null; revealed: string | null; compact: boolean; onToggleTask: () => void }) {
   if (item.sensitive) {
     const left = item.expiresAt ? Math.max(0, Math.ceil((item.expiresAt - Date.now()) / 1000)) : null;
     return (
@@ -281,15 +285,30 @@ function Body({ item, revealed, compact, onToggleTask }: { item: Item; revealed:
     case "file": {
       const name = item.files[0]?.name ?? item.preview;
       const dot = name.lastIndexOf(".");
+      const more = item.files.length > 1 ? `and ${item.files.length - 1} more` : null;
+      if (thumb && !thumb.icon) {
+        return (
+          <div className="relative mt-auto flex flex-col">
+            <span style={clampLines(compact ? 1 : 2)} className="font-semibold wrap-anywhere">
+              {name}
+            </span>
+            {more && <span className="text-[11px] opacity-85">{more}</span>}
+          </div>
+        );
+      }
       const ext = dot > 0 && name.length - dot <= 6 ? name.slice(dot + 1) : "";
       return (
         <div className="flex min-h-0 flex-col gap-1">
-          {ext && <span className={`font-bold tracking-tight text-[var(--accent)] uppercase ${compact ? "text-[14px] leading-[18px]" : "text-[26px] leading-7"}`}>{ext}</span>}
+          {thumb && !compact ? (
+            <img src={thumb.src} alt="" className="mb-1 size-16 object-contain" draggable={false} />
+          ) : (
+            ext && <span className={`font-bold tracking-tight text-[var(--accent)] uppercase ${compact ? "text-[14px] leading-[18px]" : "text-[26px] leading-7"}`}>{ext}</span>
+          )}
           <span style={clampLines(compact ? 1 : 3)} className={`font-medium ${compact ? "break-all" : "wrap-anywhere"}`}>
-            {ext ? name.slice(0, dot) : name}
+            {ext && (!thumb || compact) ? name.slice(0, dot) : name}
           </span>
           {!compact && (item.files.length > 1 || item.meta.size !== undefined) && (
-            <span className="text-[11px] text-ink/65">{item.files.length > 1 ? `and ${item.files.length - 1} more` : bytes(item.meta.size)}</span>
+            <span className="text-[11px] text-ink/65">{more ?? bytes(item.meta.size)}</span>
           )}
         </div>
       );

@@ -7,6 +7,7 @@ use base64::Engine;
 use notchboard_core::capture;
 use notchboard_core::confirm;
 use notchboard_core::license::LicenseStatus;
+use notchboard_core::images;
 use notchboard_core::now_ms;
 use notchboard_core::remind;
 use notchboard_core::settings::{Settings, FREE_MAX_PINS, FREE_MAX_REMINDERS, FREE_MAX_REPLIES};
@@ -146,6 +147,24 @@ pub fn get_item_full(state: State<'_, AppState>, id: String) -> Res<Option<FullV
     Ok(full.map(|f| FullView {
         text: f.text.map(|t| t.chars().take(5000).collect()),
         image: f.image_png.map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))),
+    }))
+}
+
+#[derive(Serialize)]
+pub struct FileThumb {
+    src: String,
+    /// Only the file type's icon: there is nothing to see inside.
+    icon: bool,
+}
+
+/// What Finder shows for the first file of a card.
+#[tauri::command(async)]
+pub fn file_thumb(state: State<'_, AppState>, id: String, large: bool) -> Res<Option<FileThumb>> {
+    let file = state.store().get(&id).map_err(err)?.and_then(|i| i.files.into_iter().find(|f| f.exists));
+    let thumb = file.and_then(|f| platform::file_thumbnail(&f.path, if large { 1200.0 } else { 640.0 }));
+    Ok(thumb.map(|(png, icon)| FileThumb {
+        src: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)),
+        icon,
     }))
 }
 
@@ -520,8 +539,6 @@ pub fn save_reply(app: AppHandle, state: State<'_, AppState>, reply: ReplyInput)
 
 // ---------- text tools ----------
 
-const IMAGE_FILES: [&str; 8] = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif", "webp"];
-
 /// Read the text in an image card (or a single image file) and copy it. Everything happens on this Mac.
 #[tauri::command(async)]
 pub fn copy_image_text(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
@@ -535,12 +552,10 @@ pub fn copy_image_text(app: AppHandle, state: State<'_, AppState>, id: String) -
     let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
     let bytes = match (&full.item.kind, full.item.files.as_slice()) {
         (Kind::File, [f]) => {
-            let path = PathBuf::from(&f.path);
-            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if !IMAGE_FILES.contains(&ext.as_str()) {
+            if !images::is_image_name(&f.name) {
                 return Err("That file isn't an image".into());
             }
-            fs::read(path).map_err(|_| "The file was moved or deleted")?
+            fs::read(&f.path).map_err(|_| "The file was moved or deleted")?
         }
         _ => full.image_png.ok_or("image file missing")?,
     };
@@ -726,6 +741,29 @@ pub fn copy_file_path(state: State<'_, AppState>, id: String) -> Res<()> {
         return Err("No file path".into());
     }
     platform::write_clipboard(&ingest::ClipWrite::Text { text: paths.join("\n"), rtf: None, html: None });
+    Ok(())
+}
+
+/// Open a card's files, or a copy of its image, in the app macOS uses for them.
+#[tauri::command]
+pub fn open_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let full = state.store().get_full(&id).map_err(err)?.ok_or("Item no longer exists")?;
+    let paths: Vec<String> = if full.item.kind == Kind::Image {
+        let dir = drag_dir(&state).join(&id);
+        fs::create_dir_all(&dir).map_err(err)?;
+        let path = dir.join("Image.png");
+        fs::write(&path, full.image_png.ok_or("image file missing")?).map_err(err)?;
+        vec![path.to_string_lossy().into_owned()]
+    } else {
+        full.item.files.into_iter().filter(|f| f.exists).map(|f| f.path).collect()
+    };
+    if paths.is_empty() {
+        return Err("The file was moved or deleted".into());
+    }
+    for path in paths {
+        app.opener().open_path(path, None::<&str>).map_err(err)?;
+    }
+    shelf::close(&app, false);
     Ok(())
 }
 

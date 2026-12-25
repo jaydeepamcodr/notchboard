@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import { isTauri } from "./tauri";
 import type {
+  FileThumb,
   AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, QueueState,
   Reminder, RunningApp, Settings, TextFix, UpdateInfo,
 } from "./types";
@@ -38,6 +39,7 @@ export const clearHistory = (keepPinned: boolean) => call<number>("clear_history
 export const capture = (text: string) => call<Item | null>("capture", { text });
 export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
 
+export const fileThumb = (id: string, large = false) => call<FileThumb | null>("file_thumb", { id, large });
 export const parseReminder = (text: string) => call<{ at: number; text: string } | null>("parse_reminder", { text });
 export const getReminder = () => call<Reminder | null>("get_reminder");
 export const reminderAction = (id: string, action: "done" | "snooze" | "dismiss", minutes?: number) => call<void>("reminder_action", { id, action, minutes });
@@ -57,6 +59,7 @@ export const prepareDrag = (id: string) => call<DragPayload>("prepare_drag", { i
 export const openLink = (id: string) => call<void>("open_link", { id });
 export const copyFilePath = (id: string) => call<void>("copy_file_path", { id });
 export const copyText = (text: string) => call<void>("copy_text", { text });
+export const openItem = (id: string) => call<void>("open_item", { id });
 export const revealItem = (id: string) => call<void>("reveal_item", { id });
 
 export const shelfSetInteractive = (interactive: boolean) => call<void>("shelf_set_interactive", { interactive });
