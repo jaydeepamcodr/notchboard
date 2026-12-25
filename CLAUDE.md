@@ -244,7 +244,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   pause marker, badge. `ConfirmView.tsx` — confirmation row + countdown. `Shelf.tsx` — capture field, filters/search/collections,
   virtualised horizontal list (1 or 2 rows, card height fills the area), footer (count, notices, pause, settings), empty states,
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
-  masked sensitive reveal (5 s). `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
+  masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; drafts survive closing the shelf. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
@@ -261,7 +261,7 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
 items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, copy_item(id, plain?), paste_item(id, plain?),
               paste_index(index), delete_item, pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
-              toggle_task, clear_history(keepPinned), capture(text), copy_text(text), copy_file_path(id)
+              toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?}), copy_text(text), copy_file_path(id)
 collections:  get_collections, save_collection(collection; empty id = new), delete_collection
 drag/open:    prepare_drag(id) → {paths, icon, text?}, open_link, reveal_item
 shelf:        shelf_set_interactive(bool), shelf_close(restoreFocus?), shelf_open, shortcut_errors

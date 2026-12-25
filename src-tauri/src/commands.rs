@@ -300,6 +300,87 @@ pub fn capture(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<
     state.store().get(&id).map_err(err)
 }
 
+#[derive(serde::Deserialize)]
+pub struct NoteInput {
+    id: Option<String>,
+    task: bool,
+    text: String,
+    tags: Vec<String>,
+    pinned: bool,
+    #[serde(default)]
+    restore: bool,
+    #[serde(default)]
+    done: bool,
+}
+
+/// Save a note or task from the notepad: a new one, or changes to an existing one when `id` is set.
+#[tauri::command]
+pub fn save_note(app: AppHandle, state: State<'_, AppState>, note: NoteInput) -> Res<Option<Item>> {
+    let s = state.settings();
+    if !s.capture.enabled {
+        return Err("Notes are turned off in Settings".into());
+    }
+    let text = note.text.trim().to_string();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let pro = state.is_pro();
+    let kind = if note.task { Kind::Task } else { Kind::Note };
+    let id = match &note.id {
+        Some(id) => {
+            if !state.store().update_note(id, kind, &text, &note.tags, now_ms()).map_err(err)? {
+                return Err("This note no longer exists".into());
+            }
+            id.clone()
+        }
+        None => {
+            let collection_id = if pro && s.history.collections {
+                note.tags.iter().find_map(|t| state.store().collection_by_name(t).ok().flatten())
+            } else {
+                None
+            };
+            let item = NewItem {
+                kind: Some(kind),
+                text: Some(text.clone()),
+                tags: note.tags.clone(),
+                collection_id,
+                hash: hash_content(kind, Some(&text), &[], None),
+                ..Default::default()
+            };
+            ingest::store_item(&app, &s, item, false).ok_or("Could not save")?
+        }
+    };
+    if note.done && note.id.is_none() {
+        state.store().toggle_done(&id).map_err(err)?;
+    }
+    let was_pinned = state.store().get(&id).map_err(err)?.is_some_and(|i| i.pinned);
+    if note.pinned != was_pinned && (s.history.pins_enabled || !note.pinned) {
+        let max = if pro { None } else { Some(FREE_MAX_PINS) };
+        // At the free pin limit the note is still saved; the UI sees `pinned: false` and explains.
+        state.store().set_pinned(&id, note.pinned, max).map_err(err)?;
+    }
+    let _ = app.emit("items:changed", ());
+    crate::tray::refresh(&app);
+    if !note.restore {
+        if note.id.is_none() && s.capture.copy_after_capture {
+            ingest::write_item(&app, &id, true)?;
+        }
+        if s.confirm.enabled {
+            let label = match (note.id.is_some(), note.task) {
+                (true, _) => "Changes saved",
+                (false, true) => "Task saved",
+                (false, false) => "Note saved",
+            };
+            let ck = if note.task { ConfirmKind::Task } else { ConfirmKind::Note };
+            ingest::emit_confirm(&app, &s, confirm::simple(ck, label, Some(notchboard_core::text::preview(&text, 40))));
+        }
+        if note.id.is_none() && pro && s.capture.export != "none" {
+            crate::export::spawn(app.clone(), kind, text, note.tags);
+        }
+    }
+    state.store().get(&id).map_err(err)
+}
+
 // ---------- collections ----------
 
 #[tauri::command]

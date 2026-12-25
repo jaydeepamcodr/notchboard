@@ -1,0 +1,397 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import * as api from "../../lib/api";
+import { ago } from "../../lib/format";
+import type { Item } from "../../lib/types";
+import { Logo } from "../../components/brand";
+import { Close, Copy, Pencil, Pin, TaskCheck, Trash } from "../../components/icons";
+
+interface Draft {
+  id?: string;
+  /** Text as last saved, to notice unsaved edits. */
+  saved?: string;
+  task: boolean;
+  text: string;
+  tags: string[];
+  pinned: boolean;
+}
+
+const EMPTY: Draft = { task: false, text: "", tags: [], pinned: false };
+/** Kept while the app runs, so closing the shelf never loses what was being written. */
+let kept: Draft = EMPTY;
+
+type Show = "all" | "todo" | "notes";
+
+interface Props {
+  items: Item[];
+  /** Understand "t ", "#tag" and a final "!" while typing. */
+  shortcuts: boolean;
+  pinsEnabled: boolean;
+  animated: boolean;
+  searching: boolean;
+  /** Changes each time the shelf opens for writing. */
+  focusKey: number;
+  editId: string | null;
+  onEditStarted: () => void;
+  onBusy: (busy: boolean) => void;
+  onError: (e: unknown) => void;
+  say: (text: string, action?: { label: string; run: () => void }) => void;
+}
+
+export default function NotesView({ items, shortcuts, pinsEnabled, animated, searching, focusKey, editId, onEditStarted, onBusy, onError, say }: Props) {
+  const [draft, setDraftState] = useState<Draft>(kept);
+  const [tagText, setTagText] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sheet, setSheet] = useState(0);
+  const [show, setShow] = useState<Show>("all");
+  const pad = useRef<HTMLTextAreaElement>(null);
+
+  const setDraft = useCallback((d: Draft) => {
+    kept = d;
+    setDraftState(d);
+  }, []);
+
+  useEffect(() => {
+    if (searching) return;
+    requestAnimationFrame(() => {
+      const el = pad.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, [focusKey, sheet, searching]);
+
+  useEffect(() => {
+    onBusy(focused && draft.text.trim() !== "");
+    return () => onBusy(false);
+  }, [focused, draft.text, onBusy]);
+
+  const edit = useCallback(
+    async (item: Item) => {
+      if (kept.id === item.id) return pad.current?.focus();
+      if (kept.text.trim() && kept.text !== kept.saved) return say("Save or clear the note you're writing first.");
+      try {
+        const full = await api.getItemFull(item.id);
+        const text = full?.text ?? item.snippet;
+        setDraft({ id: item.id, saved: text, task: item.kind === "task", text, tags: item.tags, pinned: item.pinned });
+        setTagText("");
+        setSheet((n) => n + 1);
+      } catch (e) {
+        onError(e);
+      }
+    },
+    [onError, say, setDraft],
+  );
+
+  useEffect(() => {
+    if (!editId) return;
+    const item = items.find((i) => i.id === editId);
+    if (!item) return;
+    onEditStarted();
+    void edit(item);
+  }, [editId, items, edit, onEditStarted]);
+
+  function clear() {
+    setDraft(EMPTY);
+    setTagText("");
+    setSheet((n) => n + 1);
+  }
+
+  function type(text: string) {
+    let next = { ...draft, text };
+    if (shortcuts && !draft.id && text.length > draft.text.length) {
+      if (!draft.task && /^t /i.test(text)) next = { ...next, task: true, text: text.slice(2) };
+      const tag = /(^|\s)#([\p{L}\p{N}_-]+)\s$/u.exec(next.text);
+      if (tag) next = { ...next, text: next.text.slice(0, tag.index) + tag[1], tags: addTag(next.tags, tag[2]) };
+    }
+    setDraft(next);
+  }
+
+  function commitTag(raw: string) {
+    setDraft({ ...draft, tags: addTag(draft.tags, raw) });
+    setTagText("");
+  }
+
+  async function save() {
+    let { text, tags, pinned } = draft;
+    if (shortcuts && !draft.id) {
+      if (pinsEnabled && / !$/.test(text)) {
+        pinned = true;
+        text = text.slice(0, -2);
+      }
+      const tag = /(^|\s)#([\p{L}\p{N}_-]+)$/u.exec(text);
+      if (tag) {
+        tags = addTag(tags, tag[2]);
+        text = text.slice(0, tag.index);
+      }
+    }
+    tags = addTag(tags, tagText);
+    if (!text.trim() || saving) return;
+    setSaving(true);
+    try {
+      const saved = await api.saveNote({ id: draft.id, task: draft.task, text: text.trim(), tags, pinned });
+      if (pinned && saved && !saved.pinned) onError("pin_limit");
+      setShow("all");
+      clear();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(item: Item) {
+    try {
+      const full = await api.getItemFull(item.id);
+      await api.deleteItem(item.id);
+      if (draft.id === item.id) clear();
+      const text = full?.text ?? item.snippet;
+      say(item.kind === "task" ? "Task deleted." : "Note deleted.", {
+        label: "Undo",
+        run: () => void api.saveNote({ task: item.kind === "task", text, tags: item.tags, pinned: item.pinned, restore: true, done: item.done }).catch(onError),
+      });
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  async function run(fn: () => Promise<unknown>) {
+    try {
+      await fn();
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  function onPadKey(e: KeyboardEvent) {
+    if (e.key === "Enter" && (e.metaKey || (draft.task && !e.shiftKey))) {
+      e.preventDefault();
+      void save();
+    }
+  }
+
+  const todo = items.filter((i) => i.kind === "task" && !i.done).length;
+  const visible = useMemo(
+    () =>
+      items
+        .filter((i) => show === "all" || (show === "todo" ? i.kind === "task" : i.kind === "note"))
+        .sort((a, b) => Number(a.done) - Number(b.done)),
+    [items, show],
+  );
+  const suggestions = useMemo(() => {
+    const all = new Set(items.flatMap((i) => i.tags));
+    return [...all].filter((t) => !draft.tags.includes(t)).slice(0, 2);
+  }, [items, draft.tags]);
+  const ready = draft.text.trim() !== "";
+
+  return (
+    <div className="flex min-h-0 flex-1 gap-4">
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.section
+          key={sheet}
+          aria-label={draft.id ? "Edit note" : "New note"}
+          className="flex w-[250px] shrink-0 flex-col rounded-[10px] bg-[#ffc54d] text-[#2a1d00]"
+          initial={animated ? { opacity: 0, y: 16 } : false}
+          animate={{ opacity: 1, y: 0, x: 0, rotate: 0 }}
+          exit={animated ? { opacity: 0, x: 70, rotate: 5, scale: 0.85 } : { opacity: 0 }}
+          transition={{ duration: animated ? 0.22 : 0 }}
+        >
+          <div className="flex items-center gap-1 px-2 pt-2">
+            <div role="radiogroup" aria-label="Type" className="flex rounded-md bg-[#2a1d00]/10 p-0.5 text-[11px]">
+              {[false, true].map((task) => (
+                <button
+                  key={String(task)}
+                  role="radio"
+                  aria-checked={draft.task === task}
+                  className={`flex items-center gap-1 rounded px-2 py-0.5 ${draft.task === task ? "bg-[#2a1d00] font-semibold text-[#ffc54d]" : "hover:bg-[#2a1d00]/10"}`}
+                  onClick={() => {
+                    setDraft({ ...draft, task });
+                    pad.current?.focus();
+                  }}
+                >
+                  {task ? <TaskCheck className="size-3" /> : <Pencil className="size-3" />}
+                  {task ? "Task" : "Note"}
+                </button>
+              ))}
+            </div>
+            {pinsEnabled && (
+              <button
+                aria-pressed={draft.pinned}
+                title={draft.pinned ? "Unpin" : "Keep at the front of the shelf"}
+                className={`ml-auto flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${draft.pinned ? "bg-[#2a1d00] font-semibold text-[#ffc54d]" : "hover:bg-[#2a1d00]/10"}`}
+                onClick={() => setDraft({ ...draft, pinned: !draft.pinned })}
+              >
+                <Pin className="size-3" />
+                {draft.pinned ? "Pinned" : "Pin"}
+              </button>
+            )}
+          </div>
+
+          <textarea
+            ref={pad}
+            value={draft.text}
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={onPadKey}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={draft.task ? "What needs doing?" : "Write a note"}
+            className="no-scrollbar min-h-0 flex-1 resize-none bg-transparent px-3 py-2 text-[14px] leading-5 outline-none placeholder:text-[#2a1d00]/60"
+          />
+
+          <div className="no-scrollbar flex h-7 shrink-0 items-center gap-1 overflow-x-auto px-3 text-[11px]">
+            {draft.tags.map((t) => (
+              <button
+                key={t}
+                title={`Remove #${t}`}
+                className="flex shrink-0 items-center gap-1 rounded bg-[#2a1d00]/15 px-1.5 py-0.5 font-medium hover:bg-[#2a1d00]/25"
+                onClick={() => setDraft({ ...draft, tags: draft.tags.filter((x) => x !== t) })}
+              >
+                #{t}
+                <Close className="size-2" />
+              </button>
+            ))}
+            <input
+              value={tagText}
+              onChange={(e) => (/[\s,]$/.test(e.target.value) ? commitTag(e.target.value) : setTagText(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.metaKey && tagText.trim()) {
+                  e.preventDefault();
+                  commitTag(tagText);
+                } else if (e.key === "Enter" && e.metaKey) {
+                  e.preventDefault();
+                  void save();
+                } else if (e.key === "Backspace" && !tagText) {
+                  setDraft({ ...draft, tags: draft.tags.slice(0, -1) });
+                }
+              }}
+              placeholder="Add a tag"
+              aria-label="Add a tag"
+              className="w-[60px] min-w-[60px] flex-1 bg-transparent outline-none placeholder:text-[#2a1d00]/65"
+            />
+            {!tagText &&
+              suggestions.map((t) => (
+                <button key={t} className="shrink-0 rounded border border-dashed border-[#2a1d00]/45 px-1.5 hover:bg-[#2a1d00]/10" onClick={() => commitTag(t)}>
+                  #{t}
+                </button>
+              ))}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 p-2 pt-1">
+            {(draft.id || ready) && (
+              <button className="rounded-md px-2 py-1 text-[12px] hover:bg-[#2a1d00]/10" onClick={clear}>
+                {draft.id ? "Cancel" : "Clear"}
+              </button>
+            )}
+            <button
+              disabled={!ready || saving}
+              className="ml-auto flex h-7 items-center gap-2 rounded-lg bg-[#2a1d00] px-3 text-[12px] font-semibold text-[#ffc54d] transition-opacity disabled:opacity-45"
+              onClick={() => void save()}
+            >
+              {draft.id ? "Save changes" : draft.task ? "Add task" : "Save note"}
+              <span className="font-normal opacity-80">{draft.task ? "↩\u{FE0E}" : "⌘↩\u{FE0E}"}</span>
+            </button>
+          </div>
+        </motion.section>
+      </AnimatePresence>
+
+      <section aria-label="Saved notes" className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-6 shrink-0 items-center gap-3 text-[11px]">
+          {(
+            [
+              ["all", "Everything"],
+              ["todo", todo ? `To do (${todo})` : "To do"],
+              ["notes", "Just notes"],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} aria-pressed={show === id} className={show === id ? "font-semibold text-ink" : "text-ink/65 hover:text-ink"} onClick={() => setShow(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {visible.length === 0 ? (
+          <div className="flex flex-1 items-center gap-3 text-[12px] leading-4 text-ink/75">
+            <Logo outline className="size-12 shrink-0 text-[var(--accent)]" />
+            {searching ? "No notes match your search." : show === "todo" ? "Nothing to do. Switch the pad to Task to add one." : "Notes you save will be listed here."}
+          </div>
+        ) : (
+          <ul className="notes-scroll -mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
+            <AnimatePresence initial={false}>
+              {visible.map((item) => (
+                <motion.li
+                  key={item.id}
+                  layout={animated ? "position" : false}
+                  initial={animated ? { opacity: 0, x: -24 } : false}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  className={`group relative flex items-start gap-2 rounded-lg py-1.5 pr-1 pl-2 ${draft.id === item.id ? "bg-ink/[0.12]" : "hover:bg-ink/[0.07]"}`}
+                >
+                  {item.kind === "task" ? (
+                    <button
+                      role="checkbox"
+                      aria-checked={item.done}
+                      aria-label={item.done ? "Mark as not done" : "Mark as done"}
+                      className={`mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] border-[1.5px] transition-colors ${item.done ? "border-[var(--accent)] bg-[var(--accent)]" : "border-ink/50 hover:border-[var(--accent)]"}`}
+                      onClick={() => void run(() => api.toggleTask(item.id))}
+                    >
+                      <svg viewBox="0 0 16 16" className="size-3 text-[var(--on-accent)]" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <motion.path d="m3 8.5 3.2 3.2L13 4.6" initial={false} animate={{ pathLength: item.done ? 1 : 0, opacity: item.done ? 1 : 0 }} transition={{ duration: 0.2 }} />
+                      </svg>
+                    </button>
+                  ) : (
+                    <span className="mx-0.5 mt-0.5 h-3.5 w-3 shrink-0 rounded-[3px] bg-[#ffc54d] shadow-[var(--card-shadow)]" />
+                  )}
+                  <button className="min-w-0 flex-1 text-left" title="Click to edit" onClick={() => void edit(item)}>
+                    <span className={`line-clamp-2 text-[12px] leading-[17px] font-medium wrap-anywhere ${item.done ? "text-ink/60 line-through" : "text-ink"}`}>{title(item)}</span>
+                    {rest(item) && <span className="line-clamp-1 text-[11px] leading-[15px] wrap-anywhere text-ink/70">{rest(item)}</span>}
+                    <span className="flex items-center gap-1.5 text-[10px] leading-[14px] text-ink/60">
+                      {item.pinned && <Pin className="size-2.5" />}
+                      {ago(item.lastUsedAt)}
+                      {item.tags.map((t) => (
+                        <span key={t} className="truncate">
+                          #{t}
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                  <span className="flex shrink-0 opacity-45 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    <RowButton
+                      label="Copy"
+                      onClick={() =>
+                        void run(async () => {
+                          await api.copyItem(item.id);
+                          say("Copied. Press ⌘V to paste it.");
+                        })
+                      }
+                    >
+                      <Copy className="size-3.5" />
+                    </RowButton>
+                    <RowButton label="Delete" onClick={() => void remove(item)}>
+                      <Trash className="size-3.5" />
+                    </RowButton>
+                  </span>
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const title = (i: Item) => (i.snippet || i.preview).split("\n")[0];
+const rest = (i: Item) => (i.snippet || i.preview).split("\n").slice(1).join(" ").trim();
+
+function addTag(tags: string[], raw: string): string[] {
+  const t = raw.toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, "");
+  return t && !tags.includes(t) ? [...tags, t] : tags;
+}
+
+function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button title={label} aria-label={label} className="rounded-md p-1 text-ink/80 hover:bg-ink/10 hover:text-ink" onClick={onClick}>
+      {children}
+    </button>
+  );
+}

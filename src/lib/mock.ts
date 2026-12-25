@@ -151,6 +151,17 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       confirm({ kind: it.kind, label: task ? "Task saved" : "Note saved", preview: it.preview });
       return r(it);
     }
+    case "save_note": {
+      const n = a.note;
+      const kind = n.task ? "task" : "note";
+      const fields = { kind, preview: n.text, snippet: n.text, tags: n.tags, pinned: n.pinned, lastUsedAt: Date.now() } as const;
+      const old = items.find((i) => i.id === n.id);
+      const it: Item = old ? { ...old, ...fields, done: n.task && old.done } : { ...mk(fields, 0), done: !!n.done };
+      items = old ? items.map((i) => (i.id === it.id ? it : i)) : [it, ...items];
+      changed();
+      if (!n.restore) confirm({ kind, label: old ? "Changes saved" : n.task ? "Task saved" : "Note saved", preview: it.preview });
+      return r(it);
+    }
     case "clear_history":
       items = a.keepPinned ? items.filter((i) => i.pinned) : [];
       changed();

@@ -740,6 +740,39 @@ impl Store {
         Ok(())
     }
 
+    /// Rewrite a saved note or task. Returns false when it no longer exists.
+    pub fn update_note(&self, id: &str, kind: Kind, text: &str, tags: &[String], now: i64) -> Result<bool> {
+        if !matches!(kind, Kind::Note | Kind::Task) {
+            return Err(StoreError::Other("not a note".into()));
+        }
+        let mut meta = Meta::default();
+        let (text_col, text_path) = if text.len() > LARGE_TEXT {
+            let rel = self.rel("text", id, "txt");
+            self.write_blob(&rel, text.as_bytes())?;
+            meta.large = Some(true);
+            (self.seal_text(&truncate_chars(text, COLUMN_TEXT_MAX)), Some(rel))
+        } else {
+            (self.seal_text(text), None)
+        };
+        let n = self.conn.execute(
+            "UPDATE items SET kind = ?2, text = ?3, text_path = ?4, meta_json = ?5, tags_json = ?6, hash = ?7, enc = ?8,
+             last_used_at = ?9, done = CASE WHEN ?2 = 'task' THEN done ELSE 0 END
+             WHERE id = ?1 AND kind IN ('note','task')",
+            params![
+                id,
+                kind_str(kind),
+                text_col,
+                text_path,
+                serde_json::to_string(&meta)?,
+                serde_json::to_string(tags)?,
+                hash_content(kind, Some(text), &[], None),
+                self.cipher.is_some(),
+                now,
+            ],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn set_title(&self, id: &str, title: &str) -> Result<()> {
         let Some(r) = self.raw(id)? else { return Ok(()) };
         let mut meta: Meta = r.meta_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
@@ -1177,6 +1210,31 @@ mod tests {
         assert!(list[0].done);
         s.delete_collection(&c.id).unwrap();
         assert!(s.get(&id).unwrap().unwrap().collection_id.is_none());
+    }
+
+    #[test]
+    fn notes_can_be_edited() {
+        let (mut s, _d) = store();
+        for cipher in [None, Some(Cipher::from_key(&Cipher::generate_key()).unwrap())] {
+            s.set_cipher(cipher);
+            let note = NewItem { kind: Some(Kind::Task), text: Some("call bank".into()), ..Default::default() };
+            let id = s.insert(note, false, 1).unwrap().id;
+            s.toggle_done(&id).unwrap();
+            assert!(s.update_note(&id, Kind::Task, "call the bank", &["home".into()], 5).unwrap());
+            let full = s.get_full(&id).unwrap().unwrap();
+            assert_eq!(full.text.as_deref(), Some("call the bank"));
+            assert_eq!(full.item.tags, vec!["home".to_string()]);
+            assert!(full.item.done);
+            let long = "x".repeat(LARGE_TEXT + 1);
+            assert!(s.update_note(&id, Kind::Note, &long, &[], 6).unwrap());
+            let full = s.get_full(&id).unwrap().unwrap();
+            assert_eq!(full.text.as_deref(), Some(long.as_str()));
+            assert_eq!(full.item.kind, Kind::Note);
+            assert!(!full.item.done);
+        }
+        let clip = s.insert(text_item("a copy"), true, 1).unwrap().id;
+        assert!(!s.update_note(&clip, Kind::Note, "changed", &[], 2).unwrap());
+        assert!(!s.update_note("missing", Kind::Note, "x", &[], 2).unwrap());
     }
 
     #[test]

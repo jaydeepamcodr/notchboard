@@ -158,6 +158,18 @@ export interface Item {
   collectionId?: string;
 }
 
+export interface NoteInput {
+  /** Present when editing a saved note. */
+  id?: string;
+  task: boolean;
+  text: string;
+  tags: string[];
+  pinned: boolean;
+  /** Undo of a delete: save quietly, without confirming or exporting again. */
+  restore?: boolean;
+  done?: boolean;
+}
+
 export type Filter = "all" | "text" | "link" | "image" | "file" | "code" | "notes" | "pinned";
 
 export interface ListQuery {

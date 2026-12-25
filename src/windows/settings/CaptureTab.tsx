@@ -40,18 +40,18 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
 
   return (
     <>
-      <Section title="Quick capture">
-        <SwitchRow label="Quick capture" hint="Type a note or task straight into the notch." checked={c.enabled} onChange={(v) => update((d) => void (d.capture.enabled = v))} />
-        <SwitchRow label="Show the note field at the top of the shelf" checked={c.inShelf} disabled={off} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
+      <Section title="Notes and tasks">
+        <SwitchRow label="Notepad" hint="Write, edit and tick off notes and tasks in the shelf, under Notes." checked={c.enabled} onChange={(v) => update((d) => void (d.capture.enabled = v))} />
+        <SwitchRow label="Show the quick note field under your cards" checked={c.inShelf} disabled={off} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
         <SwitchRow
-          label="Open capture with a shortcut"
+          label="Open the notepad with a shortcut"
           hint={`Currently ${shortcutLabel(s.shortcuts.capture)}. Change it in Shortcuts.`}
           checked={c.hotkeyEnabled}
           disabled={off}
           onChange={(v) => update((d) => void (d.capture.hotkeyEnabled = v))}
         />
         <SwitchRow
-          label="Understand prefixes"
+          label="Typing shortcuts"
           hint={<span>“t buy milk” makes a task, “n …” a note, “l https://…” a link, #tag adds a tag and “!” at the end pins it.</span>}
           checked={c.prefixes}
           disabled={off}

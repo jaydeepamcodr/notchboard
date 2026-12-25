@@ -72,6 +72,11 @@ body.window-onboarding {
   -webkit-user-select: text;
 }
 
+.notes-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-ink) 25%, transparent) transparent;
+}
+
 .no-scrollbar {
   scrollbar-width: none;
 }

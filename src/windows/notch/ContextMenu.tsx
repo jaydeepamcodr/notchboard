@@ -16,6 +16,7 @@ export type MenuAction =
   | "copyRgb"
   | "copyHsl"
   | "pick"
+  | "edit"
   | { collection: string | null };
 
 interface Props {
@@ -84,6 +85,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       style={{ left: pos.x, top: pos.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {(item.kind === "note" || item.kind === "task") && entry("Edit", "edit")}
       {entry("Copy", "copy", { hint: "↩\u{FE0E}" })}
       {text && entry("Copy as Plain Text", "copyPlain", { hint: "⌥↩\u{FE0E}" })}
       {formats && entry(`Copy ${formats.rgb}`, "copyRgb")}

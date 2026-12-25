@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import { isTauri } from "./tauri";
 import type {
-  AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, ListQuery, Permissions, RunningApp,
+  AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, RunningApp,
   Settings, UpdateInfo,
 } from "./types";
 
@@ -36,6 +36,7 @@ export const setCollection = (id: string, collectionId: string | null) => call<v
 export const toggleTask = (id: string) => call<void>("toggle_task", { id });
 export const clearHistory = (keepPinned: boolean) => call<number>("clear_history", { keepPinned });
 export const capture = (text: string) => call<Item | null>("capture", { text });
+export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
 
 export const getCollections = () => call<Collection[]>("get_collections");
 export const saveCollection = (collection: Collection) => call<Collection>("save_collection", { collection });

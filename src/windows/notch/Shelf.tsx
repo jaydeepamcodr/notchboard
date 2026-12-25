@@ -10,16 +10,17 @@ import { accentStyle, Logo, Stitch } from "../../components/brand";
 import { Gear, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { type MenuAction } from "./ContextMenu";
+import NotesView from "./NotesView";
 import Preview from "./Preview";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "notes", label: "Notes" },
   { id: "text", label: "Text" },
   { id: "link", label: "Links" },
   { id: "image", label: "Images" },
   { id: "file", label: "Files" },
   { id: "code", label: "Code" },
-  { id: "notes", label: "Notes" },
   { id: "pinned", label: "Pinned" },
 ];
 const GAP = 8;
@@ -61,6 +62,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [areaH, setAreaH] = useState(150);
 
   const [picks, setPicks] = useState<string[]>([]);
+  const [writing, setWriting] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [quickTask, setQuickTask] = useState(false);
   const [capFocus, setCapFocus] = useState(false);
   const [opening, setOpening] = useState(true);
   const animated = !useReducedMotion() && s.notch.animation !== "minimal";
@@ -89,6 +93,9 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     const t = window.setTimeout(() => setOpening(false), 600);
     return () => window.clearTimeout(t);
   }, [loaded]);
+  // The notepad also stays available when clipboard history is off.
+  const notesView = s.capture.enabled && ((filter === "notes" && !collectionId) || !s.history.enabled);
+  const endEditRequest = useCallback(() => setEditId(null), []);
   const canSearch = pro && s.history.search;
   const canCollections = pro && s.history.collections;
   useTick(5000);
@@ -100,13 +107,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   }, []);
 
   const load = useCallback(async () => {
-    if (!s.history.enabled) {
+    if (!s.history.enabled && !s.capture.enabled) {
       setItems([]);
       setLoaded(true);
       return;
     }
     const list = await api.getItems({
-      filter,
+      filter: s.history.enabled ? filter : "notes",
       query: canSearch && query.trim() ? query.trim() : undefined,
       collectionId: canCollections ? collectionId ?? undefined : undefined,
       limit: 1000,
@@ -114,7 +121,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     });
     setItems(list);
     setLoaded(true);
-  }, [filter, query, collectionId, canSearch, canCollections, s.history.enabled]);
+  }, [filter, query, collectionId, canSearch, canCollections, s.history.enabled, s.capture.enabled]);
 
   useEffect(() => {
     void load();
@@ -133,18 +140,21 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setSelected(0);
     setMenu(null);
     setPreview(null);
+    if (via === "capture" && s.capture.enabled) {
+      setFilter("notes");
+      setCollectionId(null);
+    }
     api.checkPermissions().then(setPerms);
     void api.markSeen();
     requestAnimationFrame(() => {
-      if (via === "capture" && s.capture.enabled) captureRef.current?.focus();
-      else root.current?.focus();
+      if (!(via === "capture" && s.capture.enabled)) root.current?.focus();
     });
     scrollRef.current?.scrollTo({ left: 0 });
   }, [openCount, via, s.capture.enabled]);
 
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || capture.trim() !== "" || (searchOpen && query !== ""));
-  }, [menu, capture, searchOpen, query]);
+    void api.shelfSetInteractive(menu !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -223,6 +233,11 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
         else if (a === "preview") setPreview(item);
         else if (a === "pick") togglePick(item);
+        else if (a === "edit") {
+          setFilter("notes");
+          setCollectionId(null);
+          setEditId(item.id);
+        }
         else if (a === "copyRgb" || a === "copyHsl") {
           const f = colorFormats(item.meta.hex ?? item.preview);
           if (f) await api.copyText(a === "copyRgb" ? f.rgb : f.hsl);
@@ -265,7 +280,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     const text = capture.trim();
     if (!text) return;
     try {
-      await api.capture(text);
+      if (quickTask && !s.capture.prefixes) await api.saveNote({ task: true, text, tags: [], pinned: false });
+      else await api.capture(quickTask && !/^t /i.test(text) ? `t ${text}` : text);
       setCapture("");
     } catch (e) {
       handleError(e);
@@ -298,6 +314,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       } else void api.shelfClose(true);
       return;
     }
+    if (notesView && !e.metaKey) return;
     if (e.key === "Tab") {
       e.preventDefault();
       if (document.activeElement === captureRef.current) root.current?.focus();
@@ -326,7 +343,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       void api.openSettings();
       return;
     }
-    if (typing) return;
+    if (typing || notesView) return;
 
     const item = items[selected];
     const step = (d: number) => {
@@ -376,7 +393,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
   let empty: React.ReactNode = null;
-  if (!s.history.enabled) {
+  if (!s.history.enabled && !notesView) {
     empty = (
       <EmptyState text="Clipboard history is off.">
         <button className="text-[var(--accent)] hover:underline" onClick={() => void api.openSettings("clipboard")}>
@@ -404,7 +421,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     );
   }
 
-  const isTask = s.capture.prefixes && /^t /i.test(capture);
+  const isTask = quickTask || (s.capture.prefixes && /^t /i.test(capture));
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
@@ -432,7 +449,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       Unlock Pro
     </button>
   );
-  const message = notice ?? (toast ? { text: toast.preview ? `${toast.label}: ${toast.preview}` : toast.label } : null);
+  // In the notepad the saved note visibly lands in the list, so only problems need a message.
+  const message = notice ?? (toast && (!notesView || toast.kind === "warning") ? { text: toast.preview ? `${toast.label}: ${toast.preview}` : toast.label } : null);
 
   return (
     <div ref={root} tabIndex={-1} className="relative flex h-full flex-col gap-2 px-4 pt-2 pb-3 outline-none" style={accentStyle(s.notch.accentColor)} onKeyDown={onKeyDown}>
@@ -447,7 +465,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </div>
       )}
 
-      {(s.history.enabled || strip === 0) && (
+      {(s.history.enabled || notesView || strip === 0) && (
         <div className="flex h-6 shrink-0 items-center gap-3 text-[12px]">
           {searchOpen ? (
             <div className="flex h-6 flex-1 items-center gap-2">
@@ -472,8 +490,8 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             </div>
           ) : (
             <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-4 overflow-x-auto">
-              {FILTERS.filter((f) => f.id !== "pinned" || s.history.pinsEnabled).map((f) => (
-                <FilterTab key={f.id} active={filter === f.id && !collectionId} count={items.length} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
+              {FILTERS.filter((f) => (s.history.enabled ? f.id !== "pinned" || s.history.pinsEnabled : f.id === "notes")).map((f) => (
+                <FilterTab key={f.id} active={(filter === f.id && !collectionId) || !s.history.enabled} count={items.length} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
                   {f.label}
                 </FilterTab>
               ))}
@@ -491,8 +509,22 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </div>
       )}
 
-      <div ref={area} className="relative -mx-1 min-h-0 flex-1">
-        {empty ?? (
+      <div ref={area} className={`relative min-h-0 flex-1 ${notesView ? "flex" : "-mx-1"}`}>
+        {notesView ? (
+          <NotesView
+            items={items}
+            shortcuts={s.capture.prefixes}
+            pinsEnabled={s.history.pinsEnabled}
+            animated={animated}
+            searching={searchOpen}
+            focusKey={openCount}
+            editId={editId}
+            onEditStarted={endEditRequest}
+            onBusy={setWriting}
+            onError={handleError}
+            say={say}
+          />
+        ) : empty ?? (
           <div
             ref={scrollRef}
             role="listbox"
@@ -542,7 +574,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         <AnimatePresence>
           {message && (
             <motion.div
-              className="absolute bottom-2.5 left-1/2 z-30 flex max-w-[92%] items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]"
+              className={`absolute bottom-2.5 z-30 flex ${notesView ? "left-[73%] max-w-[52%]" : "left-1/2 max-w-[92%]"} items-center gap-3 rounded-lg bg-(--popover) px-3 py-1.5 text-[12px] whitespace-nowrap text-ink shadow-[0_4px_16px_rgba(0,0,0,0.35)]`}
               initial={{ opacity: 0, y: 14, x: "-50%" }}
               animate={{ opacity: 1, y: 0, x: "-50%" }}
               exit={{ opacity: 0, y: 8, x: "-50%" }}
@@ -550,7 +582,13 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
             >
               <span className="truncate">{message.text}</span>
               {notice?.action && (
-                <button className="shrink-0 font-semibold text-[var(--accent)] hover:underline" onClick={notice.action.run}>
+                <button
+                  className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
+                  onClick={() => {
+                    notice.action?.run();
+                    setNotice(null);
+                  }}
+                >
                   {notice.action.label}
                 </button>
               )}
@@ -559,12 +597,24 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         </AnimatePresence>
       </div>
 
-      <div className="flex min-h-7 shrink-0 items-end gap-4">
+      <div className={`min-h-7 shrink-0 items-end gap-4 ${notesView ? "hidden" : "flex"}`}>
         {showCapture && (
           <div className="relative flex min-w-0 flex-1">
-            <motion.span key={isTask ? "task" : "note"} className="absolute top-[7px] left-2.5 text-[var(--accent)]" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
-              {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
-            </motion.span>
+            <button
+              title={isTask ? "Saving as a task. Click for a note" : "Saving as a note. Click for a task"}
+              aria-label={isTask ? "Switch to note" : "Switch to task"}
+              className="absolute top-0.5 left-1 z-10 rounded-md p-[5px] text-[var(--accent)] hover:bg-ink/10"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQuickTask(!isTask);
+                if (isTask) setCapture((c) => c.replace(/^t /i, ""));
+                captureRef.current?.focus();
+              }}
+            >
+              <motion.span key={isTask ? "task" : "note"} className="block" initial={{ scale: 0.4 }} animate={{ scale: 1 }}>
+                {isTask ? <TaskCheck className="size-3.5" /> : <Pencil className="size-3.5" />}
+              </motion.span>
+            </button>
             <textarea
               ref={captureRef}
               rows={1}
@@ -578,7 +628,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                   void submitCapture();
                 }
               }}
-              placeholder={capFocus && s.capture.prefixes ? "Start with t for a task, add #tag, end with ! to pin" : "Jot something down"}
+              placeholder={isTask ? "Add a task" : "Write a quick note"}
               className="h-7 max-h-[60px] min-h-7 w-full shrink-0 resize-none rounded-lg bg-ink/[0.07] py-1.5 pr-24 pl-8 text-[12px] leading-4 text-ink outline-none placeholder:text-ink/60 focus:bg-ink/[0.1]"
               style={{ fieldSizing: "content" } as React.CSSProperties}
             />

@@ -117,6 +117,7 @@ pub fn run() {
             commands::reorder_pins,
             commands::set_collection,
             commands::toggle_task,
+            commands::save_note,
             commands::clear_history,
             commands::capture,
             commands::get_collections,
