@@ -193,6 +193,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `license.rs` — `LicenseRecord` (key, instance_id, email, product, status, last_ok_at), `is_active` (30-day grace),
   `needs_revalidation` (7 days), `key_hint`, `status() → LicenseStatus` sent to the UI.
 - `remind.rs` — finds a time in a task ("call bank 5pm", "in 20 min", "tomorrow 9am"), fills `{date}` / `{time}` in replies.
+- `smart.rs` — smart search: type words ("images", "links"), days ("today", "last week"), "pinned"; other words must all match.
 - `transform.rs` — text fixes: `upper lower title json blankLines oneLine`.
 - `store.rs` — SQLite store: tables `items` (with `enc` flag), `collections`, `app_icons`; `user_version` 2 (`remind_at`).
   Saved replies are items of kind `reply` (name in `meta.title`): only in the `replies` filter, never cleaned up or cleared.
@@ -252,9 +253,9 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
   keyboard handling, sets `shelf_set_interactive` while typing/menu open. `Card.tsx` — card per kind, native drag-out,
   masked sensitive reveal (5 s). `NotesView.tsx` — the notepad (Notes tab): paper pad with buttons for task/pin/tags, saved list with edit, tick, copy, delete + undo; a time in a task becomes a reminder; drafts survive closing the shelf. `RepliesView.tsx` — saved replies tab. `ReminderView.tsx` — the reminder that drops from the notch. `PastePermission.tsx` — explains Accessibility on the first paste. `ContextMenu.tsx`, `Preview.tsx` (Space), `PreviewControls.tsx` (browser-only buttons).
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
-  Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
+  Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab`, `ShortcutsTab`, `ProTab`, `AboutTab`.
-- `windows/onboarding/OnboardingApp.tsx` — 4 steps: Welcome animation → Try it (`copy_text`) → Permissions → Choose features.
+- `windows/onboarding/OnboardingApp.tsx` — 5 steps: Welcome animation → Try it (`copy_text`) → More than copy and paste (drops, reminder demo, replies) → Permissions → Choose features.
 
 ---
 
@@ -265,7 +266,7 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 
 ```
 settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, finish_onboarding(choices)
-items:        get_items(query{filter,query,collectionId,limit,offset}), get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
+items:        get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full, file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
               paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
               toggle_task, clear_history(keepPinned), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
 reminders:    parse_reminder(text), get_reminder, reminder_action(id, done|snooze|dismiss, minutes?)
@@ -295,7 +296,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 
 | Section | Settings (default) |
 |---|---|
-| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), language ("system"), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
+| general | launchAtLogin (true), showMenuBarIcon (true), sounds (false), haptics (true), appearance ("system" \| "light" \| "dark"), autoCheckUpdates (true) |
 | notch | enabled (true), dropIn (true), openOnHover (true), hoverDelayMs (250, 100–1000), closeDelayMs (400, 100–2000), showBadge (false), hideInFullscreen (true), externalDisplays (false, Pro), display ("builtin" \| "main" \| "all"=display with pointer, Pro), theme ("dark" \| "glass" \| "color", Pro), accentColor ("#FFB224" = brand, Pro), animation ("spring" \| "fade" \| "minimal", Pro), layout ("row" \| "grid") |
 | confirm | enabled (true), showPreview (true), durationMs (1500, 800–3000), showSourceIcon (true), confirmOwnCopies (false), sound ("none" \| "pop" \| "tick") |
 | history | enabled (true), maxItems (Free fixed 10; Pro 50…5000 or 0 = unlimited), retentionDays (7; 0 = never), saveImages (true), keepOriginalImages (Pro), saveFiles (true), saveRichText (Pro), dedupe (true), pinsEnabled (true; Free max 3 pins), collections (Pro), search (Pro), numberPaste ⌘1–9 (Pro), plainTextDefault (Pro), cleanUrls (Pro), trimWhitespace (Pro), fetchLinkTitles (false), closeShelfOnCopy (true), replies (true; Free max 3), imageText (Pro), textFixes (Pro), queue (Pro), restoreClipboard (false) |
@@ -313,10 +314,10 @@ On activation, search + collections are switched on and history goes to 500 item
 
 Global (configurable, Settings → Shortcuts): ⌥Space shelf, ⌥⇧Space capture, ⌥⇧P pause, optional paste-last.
 In the shelf: ←→ (↑↓ in two-row layout) move · ↩ copy · ⌘↩ paste into previous app · ⌥↩ plain text · ⌘1–9 paste (Pro +
-setting; numbers show while ⌘ is held) · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search (Pro) ·
+setting; numbers show while ⌘ is held) · ⌘[ / ⌘] switch tab · Space preview · ⌘O open · ⌘P pin · ⌘←/⌘→ reorder a pinned card · ⌫ delete · ⌘Z undo delete · ⌘F search (Pro) ·
 Tab note field ↔ cards · ⌘, settings · Esc: close menu → close preview → clear search → close shelf.
 Start typing to search (Pro) · ⌘N new note · in the notepad ⌘↩ saves, ↩ is a new line. Hovering a card shows Paste / Open / Pin / Delete.
-Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitch several cards into one copy, right-click menu, drag out.
+Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) combine several cards into one copy, app badge on a card = only that app, right-click menu, drag out.
 
 ---
 
@@ -368,7 +369,7 @@ Mouse: click copy, ⌘-click paste, ⌥-click plain, ⇧-click (or ⇧↩) stitc
 - Windows version later via the `platform` layer ("Notchboard Island" naming idea, ~$9–12).
 - Restore previous clipboard after paste (optional setting in the spec, not built).
 - Per-screen windows for "all displays".
-- Translations (the language setting exists).
+- Translations (add a language setting then).
 - Tests for the app layer are only manual; core logic is covered.
 
 ---

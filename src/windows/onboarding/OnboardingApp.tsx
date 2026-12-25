@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import * as api from "../../lib/api";
 import { useAppearance } from "../../lib/appearance";
 import { useSettings } from "../../lib/hooks";
 import type { Permissions } from "../../lib/types";
 import { Logo, Stitch } from "../../components/brand";
-import { Clipboard, LockLine, Pencil, Pointer, TaskCheck } from "../../components/icons";
+import { Bell, Clipboard, LockLine, PasteIn, Pencil, Pointer, TaskCheck } from "../../components/icons";
 import { Toggle } from "../settings/controls";
 
 const SAMPLE = "Hello from Notchboard 👋";
@@ -15,11 +15,12 @@ export default function OnboardingApp() {
   useAppearance(settings?.general.appearance);
   const [step, setStep] = useState(0);
   const [perms, setPerms] = useState<Permissions | null>(null);
+  const [reminded, setReminded] = useState(false);
   const [tried, setTried] = useState(false);
   const [choices, setChoices] = useState({ confirm: true, history: true, capture: true, sensitive: true, hover: true });
 
   useEffect(() => {
-    if (step !== 2 && step !== 1) return;
+    if (step !== 3 && step !== 1) return;
     const check = () => api.checkPermissions().then(setPerms);
     void check();
     const id = window.setInterval(check, 2000);
@@ -53,6 +54,23 @@ export default function OnboardingApp() {
           and allow Notchboard.
         </p>
       )}
+    </div>,
+    <div key="m" className="flex flex-col gap-2.5">
+      <h2 className="mb-1 text-center text-[20px] font-semibold">More than copy and paste</h2>
+      <Feature art={<DropArt />} title="Drop things in" text="Drag a file, picture or link to the notch. It opens and keeps it for you." />
+      <Feature art={<Bell className="size-7 text-brand" />} title="Get reminded" text="Write a task like “call bank 5pm” under Notes. The notch drops down at 5.">
+        <button
+          disabled={reminded}
+          className="btn"
+          onClick={() => {
+            setReminded(true);
+            void api.saveNote({ task: true, text: "Try my first reminder", tags: [], pinned: false, remindAt: Date.now() + 5000 });
+          }}
+        >
+          {reminded ? "Watch the notch…" : "Try it"}
+        </button>
+      </Feature>
+      <Feature art={<PasteIn className="size-7 text-brand" />} title="Save your replies" text="Keep your address or email answers under Replies and paste them with one click." />
     </div>,
     <div key="p" className="flex flex-col gap-4">
       <h2 className="text-center text-[20px] font-semibold">Permissions</h2>
@@ -120,7 +138,7 @@ export default function OnboardingApp() {
             className="btn btn-primary h-8 px-4 text-[13px]"
             onClick={() => (last ? void api.finishOnboarding(choices) : setStep(step + 1))}
           >
-            {last ? "Done" : step === 2 ? "Continue" : "Next"}
+            {last ? "Done" : "Next"}
           </button>
         </div>
       </div>
@@ -171,6 +189,32 @@ function Welcome() {
         </p>
       </div>
     </div>
+  );
+}
+
+function Feature({ art, title, text, children }: { art: ReactNode; title: string; text: string; children?: ReactNode }) {
+  return (
+    <div className="flex min-h-[84px] items-center gap-4 rounded-xl bg-black/[0.04] px-4 py-3 dark:bg-white/[0.06]">
+      <span className="flex size-12 shrink-0 items-center justify-center">{art}</span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[14px] font-semibold">{title}</div>
+        <div className="mt-0.5 text-[12px] leading-[17px] text-black/60 dark:text-white/60">{text}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function DropArt() {
+  return (
+    <span className="relative flex size-12 items-end justify-center overflow-hidden">
+      <motion.span
+        className="absolute top-0 h-5 w-4 rounded-[3px] bg-[#ffc54d]"
+        animate={{ y: [-22, 14, 14], opacity: [1, 1, 0] }}
+        transition={{ duration: 1.4, times: [0, 0.6, 0.75], repeat: Infinity, repeatDelay: 0.9, ease: "easeIn" }}
+      />
+      <Logo className="relative size-8" />
+    </span>
   );
 }
 

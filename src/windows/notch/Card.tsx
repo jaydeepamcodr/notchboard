@@ -31,12 +31,14 @@ interface Props {
   pinsEnabled: boolean;
   imageText: boolean;
   onQuick: (a: MenuAction) => void;
+  /** Show everything copied from the same app; not passed when that is on already. */
+  onSource?: () => void;
   onError: (msg: string) => void;
 }
 
 const DRAG_THRESHOLD = 5;
 
-function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, onQuick, onError }: Props) {
+function Card({ item, selected, number, compact, width, height, animated, dealDelay, picked, onSelect, onActivate, onMenu, onToggleTask, pinsEnabled, imageText, onQuick, onSource, onError }: Props) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
@@ -174,6 +176,18 @@ function Card({ item, selected, number, compact, width, height, animated, dealDe
         </span>
         {item.pinned && <Pin className="size-2.5 shrink-0" />}
       </div>
+      {onSource && item.sourceName && (
+        <button
+          title={`Show everything from ${item.sourceName}`}
+          aria-label={`Show everything from ${item.sourceName}`}
+          className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md bg-(--popover) text-[11px] font-semibold text-ink opacity-0 shadow-[0_1px_4px_rgba(0,0,0,0.3)] transition-opacity group-hover:opacity-100 hover:outline-2 hover:outline-[var(--accent)] focus-visible:opacity-100"
+          onMouseDown={(e) => e.stopPropagation()}
+          onMouseUp={(e) => e.stopPropagation()}
+          onClick={onSource}
+        >
+          {item.sourceIcon ? <img src={item.sourceIcon} alt="" className="size-4" draggable={false} /> : item.sourceName[0]}
+        </button>
+      )}
       {!picked && number === undefined && (
         <div
           className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded-[9px] bg-(--popover) p-1 text-ink opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.3)] transition-opacity group-hover:opacity-100 focus-within:opacity-100"

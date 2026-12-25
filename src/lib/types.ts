@@ -37,7 +37,6 @@ export interface Settings {
     showMenuBarIcon: boolean;
     sounds: boolean;
     haptics: boolean;
-    language: string;
     appearance: Appearance;
     autoCheckUpdates: boolean;
   };
@@ -208,8 +207,18 @@ export interface ListQuery {
   filter: Filter;
   query?: string;
   collectionId?: string;
+  source?: string;
   limit: number;
   offset: number;
+}
+
+export interface Counts {
+  link: number;
+  image: number;
+  file: number;
+  code: number;
+  pinned: number;
+  todo: number;
 }
 
 export interface Collection {

@@ -42,18 +42,6 @@ export default function GeneralTab({ s, update }: TabProps) {
           />
         </Row>
       </Section>
-      <Section title="Language">
-        <Row label="Language">
-          <Select
-            value={s.general.language}
-            options={[
-              { value: "system", label: "System default" },
-              { value: "en", label: "English" },
-            ]}
-            onChange={(v) => update((d) => void (d.general.language = v))}
-          />
-        </Row>
-      </Section>
     </>
   );
 }

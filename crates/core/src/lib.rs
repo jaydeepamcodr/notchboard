@@ -9,6 +9,7 @@ pub mod pipeline;
 pub mod remind;
 pub mod sensitive;
 pub mod settings;
+pub mod smart;
 pub mod store;
 pub mod text;
 pub mod transform;

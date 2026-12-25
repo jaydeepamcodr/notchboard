@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import { isTauri } from "./tauri";
 import type {
+  Counts,
   FileThumb,
   AppInfo, Collection, DragPayload, FullView, Geometry, Item, LicenseStatus, NoteInput, ListQuery, Permissions, QueueState,
   Reminder, RunningApp, Settings, TextFix, UpdateInfo,
@@ -40,6 +41,7 @@ export const clearHistory = (keepPinned: boolean) => call<number>("clear_history
 export const capture = (text: string) => call<Item | null>("capture", { text });
 export const saveNote = (note: NoteInput) => call<Item | null>("save_note", { note });
 
+export const getCounts = () => call<Counts>("get_counts");
 export const fileThumb = (id: string, large = false) => call<FileThumb | null>("file_thumb", { id, large });
 export const parseReminder = (text: string) => call<{ at: number; text: string } | null>("parse_reminder", { text });
 export const getReminder = () => call<Reminder | null>("get_reminder");

@@ -282,9 +282,13 @@ mod tests {
     use super::*;
     use notchboard_core::classify::classify;
     use notchboard_core::types::Kind;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     fn board(data: &[(&str, &[u8])]) -> Retained<NSPasteboard> {
-        let pb = unsafe { NSPasteboard::pasteboardWithUniqueName() };
+        // Not pasteboardWithUniqueName: writes to those get lost when other tests run at the same time.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!("notchboard-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let pb = unsafe { NSPasteboard::pasteboardWithName(&NSString::from_str(&name)) };
         restore_to(&pb, &vec![data.iter().map(|(t, d)| (t.to_string(), d.to_vec())).collect()]);
         pb
     }

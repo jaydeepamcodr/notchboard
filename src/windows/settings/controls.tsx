@@ -14,6 +14,22 @@ export function Section({ title, children, note }: { title?: string; children: R
   );
 }
 
+/** Settings most people never touch, closed until asked for. */
+export function Advanced({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" aria-expanded={open} className="mb-3 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[13px] font-semibold text-brand" onClick={() => setOpen(!open)}>
+        <svg viewBox="0 0 16 16" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m6 3.5 4.5 4.5L6 12.5" />
+        </svg>
+        Advanced
+      </button>
+      {open && children}
+    </>
+  );
+}
+
 interface RowProps {
   label: ReactNode;
   hint?: ReactNode;

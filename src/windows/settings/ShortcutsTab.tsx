@@ -22,6 +22,7 @@ const SHELF_KEYS: [string, string][] = [
   ["⌥↩", "Copy as plain text"],
   ["⌘1–9", "Paste item 1–9 (Pro)"],
   ["Space", "Preview"],
+  ["⌘[ / ⌘]", "Previous or next tab"],
   ["⌘O", "Open the link, image or file"],
   ["⌘P", "Pin or unpin"],
   ["⌘Z", "Undo a delete"],

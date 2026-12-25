@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::crypto::Cipher;
 use crate::text;
 use crate::images::is_image_name;
+use crate::smart;
 use crate::types::Kind;
 
 pub const LARGE_TEXT: usize = 1024 * 1024;
@@ -124,6 +125,12 @@ pub struct FileInfo {
     pub exists: bool,
 }
 
+impl Item {
+    pub fn is_image_file(&self) -> bool {
+        self.kind == Kind::File && matches!(self.files.as_slice(), [f] if is_image_name(&f.name))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -174,8 +181,23 @@ pub struct ListQuery {
     pub filter: String,
     pub query: Option<String>,
     pub collection_id: Option<String>,
+    /// Only items copied from the app with this name.
+    pub source: Option<String>,
     pub limit: usize,
     pub offset: usize,
+}
+
+/// What the shelf has, to show only the filters that lead somewhere.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    pub link: usize,
+    pub image: usize,
+    pub file: usize,
+    pub code: usize,
+    pub pinned: usize,
+    /// Tasks that are not done yet.
+    pub todo: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -601,6 +623,35 @@ impl Store {
         }
     }
 
+    pub fn counts(&self, now: i64) -> Result<Counts> {
+        let mut c = Counts::default();
+        let mut stmt = self.conn.prepare(
+            "SELECT kind, files_json, pinned, done FROM items WHERE (expires_at IS NULL OR expires_at > ?1) AND kind != 'reply'",
+        )?;
+        let mut rows = stmt.query(params![now])?;
+        while let Some(r) = rows.next()? {
+            let kind: String = r.get(0)?;
+            match kind.as_str() {
+                "link" => c.link += 1,
+                "image" => c.image += 1,
+                "code" => c.code += 1,
+                "task" if !r.get::<_, bool>(3)? => c.todo += 1,
+                "file" => {
+                    c.file += 1;
+                    let files: Vec<String> = r.get::<_, Option<String>>(1)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                    if matches!(files.as_slice(), [f] if is_image_name(f)) {
+                        c.image += 1;
+                    }
+                }
+                _ => {}
+            }
+            if r.get::<_, bool>(2)? {
+                c.pinned += 1;
+            }
+        }
+        Ok(c)
+    }
+
     pub fn list(&self, q: &ListQuery, now: i64) -> Result<Vec<Item>> {
         let mut sql = format!(
             "SELECT {COLUMNS} FROM items WHERE (expires_at IS NULL OR expires_at > ?1){}",
@@ -611,10 +662,11 @@ impl Store {
         } else {
             sql.push_str(" AND ?2 IS NULL");
         }
+        sql.push_str(" AND (?3 IS NULL OR source_name = ?3)");
         sql.push_str(" ORDER BY pinned DESC, CASE WHEN pinned = 1 THEN pin_order END ASC, last_used_at DESC");
         let search = q.query.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
         let limit = if q.limit == 0 { 200 } else { q.limit };
-        // Image files belong here too, but their names may be encrypted, so they are picked out below.
+        // Image files belong here too; they are picked out by name below.
         let images = matches!(q.filter.as_str(), "image" | "images");
         let search = search.or(images.then(String::new));
         if search.is_none() {
@@ -624,7 +676,7 @@ impl Store {
         }
         let mut stmt = self.conn.prepare(&sql)?;
         let rows: Vec<RawRow> = stmt
-            .query_map(params![now, q.collection_id], raw_row)?
+            .query_map(params![now, q.collection_id, q.source], raw_row)?
             .collect::<rusqlite::Result<_>>()?;
         let mut icons = HashMap::new();
         let mut items: Vec<Item> = Vec::new();
@@ -635,10 +687,11 @@ impl Store {
                 }
             }
             Some(needle) => {
+                let smart = smart::parse(&needle, now);
                 let mut skipped = 0;
                 for r in &rows {
                     let it = self.to_item(r, &mut icons);
-                    if images && it.kind == Kind::File && !matches!(it.files.as_slice(), [f] if is_image_name(&f.name)) {
+                    if images && it.kind == Kind::File && !it.is_image_file() {
                         continue;
                     }
                     let full_text = if it.sensitive { String::new() } else { it.snippet.to_lowercase() };
@@ -651,7 +704,16 @@ impl Store {
                         it.files.iter().map(|f| f.name.to_lowercase()).collect::<Vec<_>>().join(" "),
                         it.tags.join(" "),
                     ];
-                    if hay.iter().any(|h| h.contains(&needle)) {
+                    let has = |word: &str| hay.iter().any(|h| h.contains(word));
+                    let kind_fits = smart.kinds.is_empty()
+                        || smart.kinds.contains(&it.kind)
+                        || (smart.kinds.contains(&Kind::Image) && it.is_image_file());
+                    let fits = kind_fits
+                        && (!smart.pinned || it.pinned)
+                        && smart.from.is_none_or(|t| it.last_used_at >= t)
+                        && smart.until.is_none_or(|t| it.last_used_at < t)
+                        && smart.words.iter().all(|w| has(w));
+                    if fits || has(&needle) {
                         if skipped < q.offset {
                             skipped += 1;
                             continue;
@@ -1357,6 +1419,12 @@ mod tests {
         assert_eq!(q("safari", "all"), 3);
         assert_eq!(q("safari", "link"), 1);
         assert_eq!(q("nothing", "all"), 0);
+        assert_eq!(q("safari links", "all"), 1);
+        assert_eq!(q("bill invoice", "all"), 1);
+        assert_eq!(q("images", "all"), 0);
+        let from = |app: &str| s.list(&ListQuery { filter: "all".into(), source: Some(app.into()), limit: 50, ..Default::default() }, 10).unwrap().len();
+        assert_eq!((from("Safari"), from("Mail")), (3, 0));
+        assert_eq!(s.counts(10).unwrap(), Counts { link: 1, ..Default::default() });
     }
 
     #[test]
@@ -1408,6 +1476,7 @@ mod tests {
         };
         assert_eq!(names("images"), ["photo.JPG"]);
         assert_eq!(names("files").len(), 2);
+        assert_eq!(s.counts(10).unwrap(), Counts { file: 2, image: 1, ..Default::default() });
     }
 
     #[test]

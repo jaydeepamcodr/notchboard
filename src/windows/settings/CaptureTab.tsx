@@ -3,7 +3,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import * as api from "../../lib/api";
 import { shortcutLabel } from "../../lib/format";
 import { isTauri } from "../../lib/tauri";
-import { Button, Row, Section, Select, SwitchRow, TextInput } from "./controls";
+import { Button, Row, Section, Select, SwitchRow, TextInput, Advanced } from "./controls";
 import type { TabProps } from "./types";
 
 export default function CaptureTab({ s, update, pro }: TabProps) {
@@ -42,21 +42,6 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
     <>
       <Section title="Notes and tasks">
         <SwitchRow label="Notepad" hint="Write, edit and tick off notes and tasks in the shelf, under Notes." checked={c.enabled} onChange={(v) => update((d) => void (d.capture.enabled = v))} />
-        <SwitchRow label="Show the quick note field under your cards" checked={c.inShelf} disabled={off} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
-        <SwitchRow
-          label="Open the notepad with a shortcut"
-          hint={`Currently ${shortcutLabel(s.shortcuts.capture)}. Change it in Shortcuts.`}
-          checked={c.hotkeyEnabled}
-          disabled={off}
-          onChange={(v) => update((d) => void (d.capture.hotkeyEnabled = v))}
-        />
-        <SwitchRow
-          label="Typing shortcuts"
-          hint={<span>“t buy milk” makes a task, “n …” a note, “l https://…” a link, #tag adds a tag and “!” at the end pins it.</span>}
-          checked={c.prefixes}
-          disabled={off}
-          onChange={(v) => update((d) => void (d.capture.prefixes = v))}
-        />
         <SwitchRow
           label="Reminders"
           hint={<span>Write a time in a task, like “call bank 5pm” or “in 20 min check the oven”, and the notch reminds you. {pro ? "" : "Free keeps 3 at a time."}</span>}
@@ -65,7 +50,6 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
           onChange={(v) => update((d) => void (d.capture.reminders = v))}
         />
         <SwitchRow label="Play a sound with reminders" checked={c.reminderSound} disabled={off || !c.reminders} onChange={(v) => update((d) => void (d.capture.reminderSound = v))} />
-        <SwitchRow label="Also copy the note to the clipboard" checked={c.copyAfterCapture} disabled={off} onChange={(v) => update((d) => void (d.capture.copyAfterCapture = v))} />
       </Section>
 
       <Section title="Send captures to" note={pro ? "The note is always kept in Notchboard too. If sending fails, the notch shows a warning." : undefined}>
@@ -134,6 +118,27 @@ export default function CaptureTab({ s, update, pro }: TabProps) {
           </Row>
         )}
       </Section>
+
+      <Advanced>
+        <Section>
+          <SwitchRow label="Show the quick note field under your cards" checked={c.inShelf} disabled={off} onChange={(v) => update((d) => void (d.capture.inShelf = v))} />
+          <SwitchRow
+            label="Open the notepad with a shortcut"
+            hint={`Currently ${shortcutLabel(s.shortcuts.capture)}. Change it in Shortcuts.`}
+            checked={c.hotkeyEnabled}
+            disabled={off}
+            onChange={(v) => update((d) => void (d.capture.hotkeyEnabled = v))}
+          />
+          <SwitchRow
+            label="Typing shortcuts"
+            hint={<span>“t buy milk” makes a task, “n …” a note, “l https://…” a link, #tag adds a tag and “!” at the end pins it.</span>}
+            checked={c.prefixes}
+            disabled={off}
+            onChange={(v) => update((d) => void (d.capture.prefixes = v))}
+          />
+          <SwitchRow label="Also copy the note to the clipboard" checked={c.copyAfterCapture} disabled={off} onChange={(v) => update((d) => void (d.capture.copyAfterCapture = v))} />
+        </Section>
+      </Advanced>
     </>
   );
 }

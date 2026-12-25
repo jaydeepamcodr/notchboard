@@ -4,7 +4,7 @@ import type { Collection, ConfirmKind, ConfirmPayload, Item, LicenseStatus, List
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 2,
-  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, language: "system", appearance: "system", autoCheckUpdates: true },
+  general: { launchAtLogin: true, showMenuBarIcon: true, sounds: false, haptics: true, appearance: "system", autoCheckUpdates: true },
   notch: {
     enabled: true, openOnHover: true, hoverDelayMs: 250, closeDelayMs: 400, showBadge: false, dropIn: true, hideInFullscreen: true,
     externalDisplays: false, display: "builtin", theme: "dark", accentColor: "#FFB224", animation: "spring", layout: "row",
@@ -108,8 +108,14 @@ function list(q: ListQuery): Item[] {
   else if (q.filter === "image") out = out.filter((i) => i.kind === "image" || /\.(png|jpe?g)$/.test(i.files[0]?.name ?? ""));
   else out = out.filter((i) => i.kind === q.filter);
   if (q.collectionId) out = out.filter((i) => i.collectionId === q.collectionId);
+  if (q.source) out = out.filter((i) => i.sourceName === q.source);
   if (q.query) {
-    const n = q.query.toLowerCase();
+    let n = q.query.toLowerCase();
+    const kind = /\b(image|link|file)s\b/.exec(n);
+    if (kind) {
+      out = out.filter((i) => i.kind === kind[1]);
+      n = n.replace(kind[0], "").trim();
+    }
     out = out.filter((i) => [i.snippet, i.preview, i.sourceName ?? "", i.tags.join(" ")].join(" ").toLowerCase().includes(n));
   }
   out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastUsedAt - a.lastUsedAt);
@@ -136,6 +142,10 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       return r({ version: "0.1.0 (browser preview)", pro: license.valid, dataDir: "~/Library/Application Support/com.notchboard.app" });
     case "get_items":
       return r(list(a.query));
+    case "get_counts": {
+      const n = (f: ListQuery["filter"]) => list({ filter: f, limit: 999, offset: 0 }).length;
+      return r({ link: n("link"), image: n("image"), file: n("file"), code: n("code"), pinned: n("pinned"), todo: items.filter((i) => i.kind === "task" && !i.done).length });
+    }
     case "get_item_full": {
       const it = items.find((i) => i.id === a.id);
       return r(it ? { text: it.files.length || it.thumb ? null : it.snippet, image: it.thumb ?? null } : null);

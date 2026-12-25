@@ -128,7 +128,7 @@ export default function ContextMenu({ item, x, y, pro, pinsEnabled, collections,
       {formats && entry(`Copy ${formats.hsl}`, "copyHsl")}
       {entry("Paste", "paste", { hint: "⌘↩\u{FE0E}" })}
       {text && entry("Paste as Plain Text", "pastePlain")}
-      {!files && !item.sensitive && entry("Stitch with Others", "pick", { hint: "⇧ click" })}
+      {!files && !item.sensitive && entry("Combine with Other Cards", "pick", { hint: "⇧ click" })}
       {sep("s1")}
       {pinsEnabled && entry(item.pinned ? "Unpin" : "Pin", "pin", { hint: "⌘P" })}
       {collections &&

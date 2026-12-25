@@ -6,9 +6,9 @@ import * as api from "../../lib/api";
 import { onCollectionsChanged, onDropHover, onItemsChanged, onQueue, subscribeAll } from "../../lib/events";
 import { colorFormats, shortcutLabel } from "../../lib/format";
 import { useAutoGrow, useTick } from "../../lib/hooks";
-import type { Collection, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
+import type { Collection, Counts, ConfirmPayload, Filter, Item, OpenVia, Permissions, QueueState, Settings } from "../../lib/types";
 import { accentStyle, Logo, Stitch } from "../../components/brand";
-import { Gear, InOrder, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
+import { Close, Code, FileLine, Folder, Gear, InOrder, LinkLine, Picture, Pause, Pencil, Play, Search, TaskCheck } from "../../components/icons";
 import Card, { CARD_W, GRID_W } from "./Card";
 import ContextMenu, { canOpen, type MenuAction } from "./ContextMenu";
 import NotesView from "./NotesView";
@@ -16,16 +16,17 @@ import PastePermission from "./PastePermission";
 import Preview from "./Preview";
 import RepliesView from "./RepliesView";
 
-const FILTERS: { id: Filter; label: string }[] = [
+const TABS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "notes", label: "Notes" },
   { id: "replies", label: "Replies" },
-  { id: "text", label: "Text" },
-  { id: "link", label: "Links" },
-  { id: "image", label: "Images" },
-  { id: "file", label: "Files" },
-  { id: "code", label: "Code" },
   { id: "pinned", label: "Pinned" },
+];
+const TYPES: { id: "link" | "image" | "file" | "code"; label: string; Icon: typeof LinkLine }[] = [
+  { id: "link", label: "Links", Icon: LinkLine },
+  { id: "image", label: "Images", Icon: Picture },
+  { id: "file", label: "Files", Icon: FileLine },
+  { id: "code", label: "Code", Icon: Code },
 ];
 const GAP = 8;
 const DIVIDER = 10;
@@ -59,6 +60,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const [filter, setFilter] = useState<Filter>("all");
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [source, setSource] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const folderRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [capture, setCapture] = useState("");
@@ -129,16 +134,21 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       setLoaded(true);
       return;
     }
+    const q = canSearch && query.trim() ? query.trim() : undefined;
+    // The tabs are hidden while searching, so look everywhere. Notes and Replies search themselves.
+    const everywhere = q !== undefined && filter !== "notes" && filter !== "replies";
     const list = await api.getItems({
-      filter: s.history.enabled ? filter : "notes",
-      query: canSearch && query.trim() ? query.trim() : undefined,
-      collectionId: canCollections ? collectionId ?? undefined : undefined,
+      filter: !s.history.enabled ? "notes" : everywhere ? "all" : filter,
+      query: q,
+      collectionId: canCollections && !everywhere ? collectionId ?? undefined : undefined,
+      source: everywhere ? undefined : source ?? undefined,
       limit: 1000,
       offset: 0,
     });
+    api.getCounts().then(setCounts);
     setItems(list);
     setLoaded(true);
-  }, [filter, query, collectionId, canSearch, canCollections, s.history.enabled, s.capture.enabled]);
+  }, [filter, query, collectionId, source, canSearch, canCollections, s.history.enabled, s.capture.enabled]);
 
   useEffect(() => {
     void load();
@@ -151,6 +161,15 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       onCollectionsChanged(() => canCollections && api.getCollections().then(setCollections)),
     ]);
   }, [load, canCollections]);
+
+  useEffect(() => {
+    if (!folderOpen) return;
+    const away = (e: MouseEvent) => {
+      if (!folderRef.current?.contains(e.target as Node)) setFolderOpen(false);
+    };
+    window.addEventListener("mousedown", away, true);
+    return () => window.removeEventListener("mousedown", away, true);
+  }, [folderOpen]);
 
   useEffect(() => {
     api.queueGet().then(setQueue);
@@ -175,9 +194,14 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     scrollRef.current?.scrollTo({ left: 0 });
   }, [openCount, via, s.capture.enabled]);
 
+  // Whatever had focus can disappear with its tab; keys must keep working.
   useEffect(() => {
-    void api.shelfSetInteractive(menu !== null || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
-  }, [menu, askPaste, capture, writing, searchOpen, query]);
+    if (document.activeElement === document.body) root.current?.focus();
+  }, [filter, collectionId, source, items, picks, searchOpen]);
+
+  useEffect(() => {
+    void api.shelfSetInteractive(menu !== null || folderOpen || askPaste !== null || capture.trim() !== "" || writing || (searchOpen && query !== ""));
+  }, [menu, folderOpen, askPaste, capture, writing, searchOpen, query]);
 
   useEffect(() => {
     const up = (e: KeyboardEvent) => !e.metaKey && setCmdHeld(false);
@@ -266,7 +290,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
 
   const togglePick = useCallback(
     (item: Item) => {
-      if (item.sensitive || item.kind === "image" || item.kind === "file") return say("Only text, links, code, colours and notes can be stitched together.");
+      if (item.sensitive || item.kind === "image" || item.kind === "file") return say("Only text, links, code, colours and notes can be combined.");
       setPicks((p) => (p.includes(item.id) ? p.filter((id) => id !== item.id) : [...p, item.id]));
     },
     [say],
@@ -383,8 +407,10 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       e.preventDefault();
       if (askPaste) setAskPaste(null);
       else if (menu) setMenu(null);
+      else if (folderOpen) setFolderOpen(false);
       else if (preview) setPreview(null);
       else if (picks.length) setPicks([]);
+      else if (source) setSource(null);
       else if (searchOpen && query) setQuery("");
       else if (searchOpen) {
         setSearchOpen(false);
@@ -393,6 +419,15 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
       return;
     }
     if (askPaste) return;
+    if (e.metaKey && (e.code === "BracketLeft" || e.code === "BracketRight") && tabs.length > 1) {
+      e.preventDefault();
+      const i = Math.max(0, tabs.findIndex((t) => t.id === activeTab));
+      setSearchOpen(false);
+      setQuery("");
+      goTo(tabs[(i + (e.code === "BracketRight" ? 1 : tabs.length - 1)) % tabs.length].id);
+      if (typing) root.current?.focus();
+      return;
+    }
     if (e.metaKey && e.key.toLowerCase() === "n" && s.capture.enabled) {
       e.preventDefault();
       openNotepad();
@@ -493,11 +528,18 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     }
   }
 
+  function goTo(f: Filter, collection: string | null = null, app: string | null = null) {
+    setFilter(f);
+    setCollectionId(collection);
+    setSource(app);
+    setFolderOpen(false);
+    setSelected(0);
+  }
+
   function openNotepad() {
     setSearchOpen(false);
     setQuery("");
-    setFilter("notes");
-    setCollectionId(null);
+    goTo("notes");
     setPadFocus((n) => n + 1);
   }
 
@@ -506,6 +548,14 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
     setMenu({ item, x: e.clientX - r.left, y: e.clientY - r.top });
   }
 
+  const collection = canCollections ? collections.find((c) => c.id === collectionId) : undefined;
+  const tabs = TABS.filter((t) => {
+    if (!s.history.enabled) return t.id === "notes";
+    if (t.id === "replies") return s.history.replies;
+    if (t.id === "pinned") return s.history.pinsEnabled && (!!counts?.pinned || filter === "pinned");
+    return true;
+  });
+  const activeTab = !s.history.enabled ? "notes" : collection ? null : filter;
   const showCapture = s.capture.enabled && s.capture.inShelf;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
@@ -543,7 +593,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
-        title={canSearch ? "Search (⌘F)" : "Search is a Pro feature"}
+        title={canSearch ? "Search ⌘F" : "Search (Pro)"}
         dim={!canSearch}
         onClick={() => {
           if (!canSearch) return handleError("pro_required");
@@ -555,14 +605,14 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
         <Search className="size-3.5" />
       </IconButton>
       {s.history.queue && s.history.enabled && (
-        <IconButton title={queueOn ? "Stop pasting in order" : "Paste in order: copy several things, then paste them one by one"} on={queueOn} dim={!pro} onClick={() => void (queueOn ? api.queueClear() : startQueue())}>
+        <IconButton title={queueOn ? "Stop pasting in order" : "Paste in order"} hint={queueOn ? undefined : `Copy several things, then press ${nextKey} to paste them one by one`} on={queueOn} dim={!pro} onClick={() => void (queueOn ? api.queueClear() : startQueue())}>
           <InOrder className="size-3.5" />
         </IconButton>
       )}
-      <IconButton title={s.state.paused ? "Resume recording" : "Pause recording"} on={s.state.paused} onClick={() => void api.setPaused(!s.state.paused)}>
+      <IconButton title={s.state.paused ? "Resume" : "Pause"} hint={s.state.paused ? "Start saving copies again" : "Copies are not saved until you resume"} on={s.state.paused} onClick={() => void api.setPaused(!s.state.paused)}>
         {s.state.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
       </IconButton>
-      <IconButton title="Settings (⌘,)" onClick={() => void api.openSettings()}>
+      <IconButton title="Settings ⌘," onClick={() => void api.openSettings()}>
         <Gear className="size-3.5" />
       </IconButton>
     </div>
@@ -607,24 +657,59 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                     if (e.key === "Enter" && items[0]) activate(items[0], e);
                   }
                 }}
-                placeholder="Search everything you've copied"
+                placeholder="Search, or try “images today” or “safari links”"
                 className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink/60"
               />
             </div>
           ) : (
             <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-4 overflow-x-auto">
-              {FILTERS.filter((f) => (s.history.enabled ? (f.id !== "pinned" || s.history.pinsEnabled) && (f.id !== "replies" || s.history.replies) : f.id === "notes")).map((f) => (
-                <FilterTab key={f.id} active={(filter === f.id && !collectionId) || !s.history.enabled} count={items.length} onClick={() => { setFilter(f.id); setCollectionId(null); setSelected(0); }}>
-                  {f.label}
+              {tabs.map((t) => (
+                <FilterTab
+                  key={t.id}
+                  active={t.id === activeTab}
+                  count={t.id === "notes" ? counts?.todo || undefined : t.id === activeTab ? items.length : undefined}
+                  title={t.id === "notes" && counts?.todo ? `${counts.todo} to do` : undefined}
+                  onClick={() => goTo(t.id)}
+                >
+                  {t.label}
                 </FilterTab>
               ))}
-              {canCollections &&
-                collections.map((c) => (
-                  <FilterTab key={c.id} active={collectionId === c.id} count={items.length} onClick={() => { setCollectionId(collectionId === c.id ? null : c.id); setFilter("all"); setSelected(0); }}>
-                    {c.emoji ? `${c.emoji} ` : ""}
-                    {c.name}
-                  </FilterTab>
-                ))}
+            </div>
+          )}
+          {source && (
+            <button className="btn btn-sm btn-tint shrink-0" title="Show all apps" onClick={() => goTo(filter, collectionId, null)}>
+              {source}
+              <Close className="size-2" />
+            </button>
+          )}
+          {!searchOpen && s.history.enabled && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {TYPES.filter((t) => counts?.[t.id] || filter === t.id).map(({ id, label, Icon }) => (
+                <TypeButton key={id} label={label} count={filter === id ? items.length : counts?.[id] ?? 0} on={filter === id} onClick={() => goTo(filter === id ? "all" : id, null, source)}>
+                  <Icon className="size-3.5" />
+                </TypeButton>
+              ))}
+              {canCollections && collections.length > 0 && (
+                <div ref={folderRef} className="relative">
+                  <TypeButton
+                    label={collection ? `${collection.emoji ?? ""} ${collection.name}`.trim() : "Collections"}
+                    count={collection ? items.length : collections.length}
+                    on={!!collection}
+                    onClick={() => (collection ? goTo("all") : setFolderOpen(!folderOpen))}
+                  >
+                    <Folder className="size-3.5" />
+                  </TypeButton>
+                  {folderOpen && (
+                    <div role="menu" className="notes-scroll absolute top-full right-0 z-40 mt-1 max-h-[170px] w-max max-w-[220px] min-w-[140px] overflow-y-auto rounded-lg border border-ink/10 bg-(--popover) p-1 text-ink shadow-2xl">
+                      {collections.map((c) => (
+                        <button key={c.id} role="menuitem" className="block w-full truncate rounded-[5px] px-2 py-1 text-left hover:bg-[var(--accent)] hover:text-[var(--on-accent)]" onClick={() => goTo("all", c.id)}>
+                          {`${c.emoji ?? ""} ${c.name}`.trim()}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {strip === 0 && unlock}
@@ -691,6 +776,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                         pinsEnabled={s.history.pinsEnabled}
                         imageText={s.history.imageText}
                         onQuick={(a) => void act(item, a)}
+                        onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
                         onError={handleError}
                       />
                     );
@@ -775,14 +861,17 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
                 <button className="btn btn-quiet" onClick={() => setPicks([])}>
                   Clear
                 </button>
+                {picks.length === 1 && <span className="text-[12px] text-ink/75">⇧ click more cards to combine them</span>}
                 {s.history.queue && picks.length > 1 && (
                   <button className="btn" onClick={() => void startQueue(picks)}>
                     Paste in order
                   </button>
                 )}
-                <button className="btn btn-primary" onClick={() => void copyPicks()}>
-                  {picks.length === 1 ? "Copy 1 card" : `Copy ${picks.length} cards as one`}
-                </button>
+                {picks.length > 1 && (
+                  <button className="btn btn-primary" onClick={() => void copyPicks()}>
+                    {`Copy ${picks.length} cards as one`}
+                  </button>
+                )}
               </motion.span>
             ) : queueOn ? (
               <span className="flex items-center gap-2 text-[12px] text-ink">
@@ -805,7 +894,7 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
               <>
                 {canSearch ? <Hint keys="Type" label="to search" /> : <Hint keys={"↩\u{FE0E}"} label="Copy" />}
                 <Hint keys={"⌘↩\u{FE0E}"} label="Paste" />
-                <Hint keys="⇧ click" label="Stitch" />
+                <Hint keys="⇧ click" label="Combine cards" />
               </>
             )}
           </span>
@@ -864,24 +953,58 @@ export default function Shelf({ settings: s, pro, strip, via, openCount, toast }
   );
 }
 
-function IconButton({ title, on, dim, onClick, children }: { title: string; on?: boolean; dim?: boolean; onClick: () => void; children: React.ReactNode }) {
+/** Shows at once on hover; the system tooltip takes seconds. */
+function Tip({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute top-full right-0 z-50 mt-1 hidden w-max max-w-[210px] rounded-md bg-(--popover) px-2 py-1 text-left text-[11px] leading-[15px] font-normal whitespace-normal text-ink shadow-[0_3px_12px_rgba(0,0,0,0.35)] group-hover/tip:block"
+    >
+      <b className="font-semibold">{title}</b>
+      {hint && <span className="block text-ink/75">{hint}</span>}
+    </span>
+  );
+}
+
+function IconButton({ title, hint, on, dim, onClick, children }: { title: string; hint?: string; on?: boolean; dim?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
-      title={title}
-      aria-label={title}
-      className={`rounded-md p-1.5 transition-colors hover:bg-ink/10 hover:text-ink ${on ? "text-[var(--accent)]" : dim ? "text-ink/35" : "text-ink/70"}`}
+      aria-label={hint ? `${title}: ${hint}` : title}
+      className={`group/tip relative rounded-md p-1.5 transition-colors hover:bg-ink/10 hover:text-ink ${on ? "text-[var(--accent)]" : dim ? "text-ink/35" : "text-ink/70"}`}
       onClick={onClick}
     >
       {children}
+      <Tip title={title} hint={hint} />
     </button>
   );
 }
 
-function FilterTab({ active, count, onClick, children }: { active: boolean; count: number; onClick: () => void; children: React.ReactNode }) {
+function TypeButton({ label, count, on, onClick, children }: { label: string; count: number; on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} className={`relative h-6 shrink-0 whitespace-nowrap transition-colors ${active ? "font-semibold text-ink" : "text-ink/65 hover:text-ink"}`}>
+    <button
+      aria-label={label}
+      aria-pressed={on}
+      className={`group/tip relative flex h-6 items-center gap-1.5 rounded-md px-1.5 whitespace-nowrap transition-colors ${on ? "bg-[var(--accent)]/15 font-semibold text-[var(--accent)]" : "text-ink/65 hover:bg-ink/10 hover:text-ink"}`}
+      onClick={onClick}
+    >
       {children}
-      {active && <span className="ml-1 font-normal text-ink/60 tabular-nums">{count}</span>}
+      {on && (
+        <>
+          <span className="max-w-[110px] truncate">{label}</span>
+          <span className="font-normal tabular-nums opacity-80">{count}</span>
+          <Close className="size-2" />
+        </>
+      )}
+      <Tip title={on ? "Show everything" : `${label} · ${count}`} />
+    </button>
+  );
+}
+
+function FilterTab({ active, count, title, onClick, children }: { active: boolean; count?: number; title?: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button title={title} onClick={onClick} className={`relative h-6 shrink-0 whitespace-nowrap transition-colors ${active ? "font-semibold text-ink" : "text-ink/65 hover:text-ink"}`}>
+      {children}
+      {count !== undefined && <span className="ml-1 font-normal text-ink/60 tabular-nums">{count}</span>}
       {active && (
         <motion.span layoutId="filter" className="absolute inset-x-0 bottom-0 text-[var(--accent)]" transition={{ type: "spring", stiffness: 500, damping: 36 }}>
           <Stitch />

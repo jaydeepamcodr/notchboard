@@ -118,6 +118,7 @@ pub fn run() {
             commands::finish_onboarding,
             commands::get_items,
             commands::get_item_full,
+            commands::get_counts,
             commands::file_thumb,
             commands::copy_item,
             commands::paste_item,

@@ -52,7 +52,6 @@ pub struct General {
     pub show_menu_bar_icon: bool,
     pub sounds: bool,
     pub haptics: bool,
-    pub language: String,
     pub appearance: String,
     pub auto_check_updates: bool,
 }
@@ -64,7 +63,6 @@ impl Default for General {
             show_menu_bar_icon: true,
             sounds: false,
             haptics: true,
-            language: "system".into(),
             appearance: "system".into(),
             auto_check_updates: true,
         }

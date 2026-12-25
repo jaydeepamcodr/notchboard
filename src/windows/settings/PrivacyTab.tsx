@@ -1,20 +1,10 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/api";
-import type { RunningApp, Settings } from "../../lib/types";
-import { Button, Row, Section, Select, SwitchRow } from "./controls";
+import type { RunningApp } from "../../lib/types";
+import { Button, Row, Section, Select, SwitchRow, Advanced } from "./controls";
 import type { TabProps } from "./types";
 
-type PatternKey = keyof Settings["privacy"]["patterns"];
-const PATTERNS: { key: PatternKey; label: string; hint?: string }[] = [
-  { key: "otp", label: "One-time codes", hint: "Codes from Messages, Mail and Outlook, or text like “Your OTP is 482913”" },
-  { key: "card", label: "Card numbers", hint: "Checked with the Luhn checksum" },
-  { key: "pan", label: "PAN numbers" },
-  { key: "aadhaar", label: "Aadhaar numbers", hint: "Checked with the Verhoeff checksum" },
-  { key: "apiKeys", label: "API keys", hint: "Stripe, AWS, GitHub, Slack, Google, OpenAI and Anthropic keys" },
-  { key: "jwt", label: "JWT tokens" },
-  { key: "privateKey", label: "Private keys", hint: "-----BEGIN … PRIVATE KEY-----" },
-  { key: "entropy", label: "Anything that looks like a random password", hint: "Can catch harmless strings too" },
-];
+const ALL_ON = { otp: true, card: true, pan: true, aadhaar: true, apiKeys: true, jwt: true, privateKey: true };
 
 export default function PrivacyTab({ s, update, pro }: TabProps) {
   const p = s.privacy;
@@ -31,12 +21,16 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
   return (
     <>
       <Section title="Sensitive copies">
-        <SwitchRow label="Detect sensitive copies" hint="Passwords, codes and keys get a 🔒 confirmation instead of a preview." checked={p.detectSensitive} onChange={(v) => update((d) => void (d.privacy.detectSensitive = v))} />
         <SwitchRow
-          label="Never read copies from password managers"
-          hint="Copies that password managers mark as private are never stored."
-          checked={p.ignorePasswordManagers}
-          onChange={(v) => update((d) => void (d.privacy.ignorePasswordManagers = v))}
+          label="Protect sensitive copies"
+          hint="Login codes, card numbers, PAN, Aadhaar, API keys and private keys show a 🔒 instead of a preview."
+          checked={p.detectSensitive}
+          onChange={(v) =>
+            update((d) => {
+              d.privacy.detectSensitive = v;
+              if (v) Object.assign(d.privacy.patterns, ALL_ON);
+            })
+          }
         />
         <Row label="When something sensitive is copied" disabled={!p.detectSensitive}>
           <Select
@@ -60,27 +54,6 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
           </Row>
         )}
         <SwitchRow label="Clear the clipboard after a sensitive copy" hint="Only if you haven't copied something else since." checked={p.autoClear} disabled={!p.detectSensitive} onChange={(v) => update((d) => void (d.privacy.autoClear = v))} />
-        <Row label="Clear after" disabled={!p.detectSensitive || !p.autoClear}>
-          <Select
-            value={p.autoClearSec}
-            disabled={!p.detectSensitive || !p.autoClear}
-            options={[10, 30, 60, 120].map((n) => ({ value: n, label: `${n} seconds` }))}
-            onChange={(v) => update((d) => void (d.privacy.autoClearSec = v))}
-          />
-        </Row>
-      </Section>
-
-      <Section title="What counts as sensitive">
-        {PATTERNS.map((pt) => (
-          <SwitchRow
-            key={pt.key}
-            label={pt.label}
-            hint={pt.hint}
-            checked={p.patterns[pt.key]}
-            disabled={!p.detectSensitive}
-            onChange={(v) => update((d) => void (d.privacy.patterns[pt.key] = v))}
-          />
-        ))}
       </Section>
 
       <Section title="Ignored apps" note="Nothing copied in these apps is confirmed or saved.">
@@ -149,6 +122,32 @@ export default function PrivacyTab({ s, update, pro }: TabProps) {
           )}
         </Row>
       </Section>
+
+      <Advanced>
+        <Section>
+          <SwitchRow
+            label="Never read copies from password managers"
+            hint="Copies that password managers mark as private are never stored."
+            checked={p.ignorePasswordManagers}
+            onChange={(v) => update((d) => void (d.privacy.ignorePasswordManagers = v))}
+          />
+          <SwitchRow
+            label="Also protect text that looks like a random password"
+            hint="Catches more, but can hide harmless text too."
+            checked={p.patterns.entropy}
+            disabled={!p.detectSensitive}
+            onChange={(v) => update((d) => void (d.privacy.patterns.entropy = v))}
+          />
+          <Row label="Clear after" disabled={!p.detectSensitive || !p.autoClear}>
+            <Select
+              value={p.autoClearSec}
+              disabled={!p.detectSensitive || !p.autoClear}
+              options={[10, 30, 60, 120].map((n) => ({ value: n, label: `${n} seconds` }))}
+              onChange={(v) => update((d) => void (d.privacy.autoClearSec = v))}
+            />
+          </Row>
+        </Section>
+      </Advanced>
     </>
   );
 }

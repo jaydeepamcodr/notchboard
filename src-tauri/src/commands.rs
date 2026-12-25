@@ -11,7 +11,7 @@ use notchboard_core::images;
 use notchboard_core::now_ms;
 use notchboard_core::remind;
 use notchboard_core::settings::{Settings, FREE_MAX_PINS, FREE_MAX_REMINDERS, FREE_MAX_REPLIES};
-use notchboard_core::store::{hash_content, Collection, Item, ListQuery, Meta, NewItem, PinResult};
+use notchboard_core::store::{hash_content, Collection, Counts, Item, ListQuery, Meta, NewItem, PinResult};
 use notchboard_core::transform;
 use notchboard_core::types::{ConfirmKind, Geometry, Kind};
 use serde::{Deserialize, Serialize};
@@ -132,6 +132,11 @@ pub fn get_items(state: State<'_, AppState>, query: ListQuery) -> Res<Vec<Item>>
         q.collection_id = None;
     }
     state.store().list(&q, now_ms()).map_err(err)
+}
+
+#[tauri::command]
+pub fn get_counts(state: State<'_, AppState>) -> Res<Counts> {
+    state.store().counts(now_ms()).map_err(err)
 }
 
 #[derive(Serialize)]
