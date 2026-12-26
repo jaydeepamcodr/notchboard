@@ -45,6 +45,8 @@ pub struct ShelfState {
     /// The user asked the shelf to stay open until they close it.
     kept: AtomicBool,
     prev_pid: AtomicI32,
+    /// The shelf was opened from one of our own windows, which gets the focus back instead.
+    prev_window: Mutex<Option<&'static str>>,
     copied_at: Mutex<Option<Instant>>,
     /// The drag in progress carries files.
     drag_files: AtomicBool,
@@ -85,6 +87,11 @@ impl ShelfState {
 
     pub fn confirm_shown(&self, ms: u64) {
         *self.confirm_until.lock().unwrap() = Some(Instant::now() + Duration::from_millis(ms));
+    }
+
+    fn opened_from(&self, pid: i32, window: Option<&'static str>) {
+        self.prev_pid.store(pid, Ordering::Relaxed);
+        *self.prev_window.lock().unwrap() = window;
     }
 
     fn confirm_visible(&self) -> bool {
@@ -151,10 +158,15 @@ pub fn open(app: &AppHandle, via: Via) {
     if !state.shelf.is_open() {
         let own = std::process::id() as i32;
         if let Some(pid) = platform::frontmost_pid().filter(|p| *p != own) {
-            state.shelf.prev_pid.store(pid, Ordering::Relaxed);
+            state.shelf.opened_from(pid, None);
             if matches!(via, Via::Hover | Via::Hotkey | Via::Click | Via::Tray) && !crate::lock::is_locked(&state) {
                 // With the keyboard the first key pastes or searches; Notes and Replies start with a form to write in.
                 smart = smart_pocket(&state, &s, pid).filter(|(p, _)| via != Via::Hotkey || !matches!(p.as_str(), "notes" | "replies"));
+            }
+        } else {
+            let window = ["onboarding", "settings"].into_iter().find(|l| app.get_webview_window(l).is_some_and(|w| w.is_focused().unwrap_or(false)));
+            if window.is_some() {
+                state.shelf.opened_from(0, window);
             }
         }
         state.shelf.open.store(true, Ordering::Relaxed);
@@ -183,7 +195,7 @@ pub fn close(app: &AppHandle, restore_focus: bool) {
     }
     let _ = app.emit("shelf:close", ());
     if restore_focus {
-        hand_back_focus(&state);
+        hand_back_focus(app);
     }
     crate::lock::shelf_closed(app);
 }
@@ -202,13 +214,19 @@ pub fn finish(app: &AppHandle, restore_focus: bool) {
     if !state.shelf.kept.load(Ordering::Relaxed) {
         close(app, restore_focus);
     } else if restore_focus {
-        hand_back_focus(&state);
+        hand_back_focus(app);
     }
 }
 
 /// Clicking the notch may have made us the active app: return to the one before.
-pub fn hand_back_focus(state: &AppState) {
+pub fn hand_back_focus(app: &AppHandle) {
+    let state = app.state::<AppState>();
     if platform::is_self_active() {
+        let window = *state.shelf.prev_window.lock().unwrap();
+        if let Some(w) = window.and_then(|l| app.get_webview_window(l)) {
+            let _ = w.set_focus();
+            return;
+        }
         let pid = state.shelf.prev_pid.load(Ordering::Relaxed);
         if pid > 0 {
             platform::activate_pid(pid);
@@ -334,7 +352,7 @@ pub fn watch_hover(app: AppHandle) {
                         if on_reminder {
                             let own = std::process::id() as i32;
                             let pid = platform::frontmost_pid().filter(|p| *p != own).unwrap_or(0);
-                            state.shelf.prev_pid.store(pid, Ordering::Relaxed);
+                            state.shelf.opened_from(pid, None);
                         }
                         if !state.shelf.is_open() {
                             if let Some(w) = app.get_webview_window("notch") {
@@ -353,7 +371,7 @@ pub fn watch_hover(app: AppHandle) {
                             // Other apps can be used meanwhile; paste into the latest one.
                             let own = std::process::id() as i32;
                             if let Some(pid) = platform::frontmost_pid().filter(|p| *p != own) {
-                                state.shelf.prev_pid.store(pid, Ordering::Relaxed);
+                                state.shelf.opened_from(pid, None);
                             }
                             outside_since = None;
                         }

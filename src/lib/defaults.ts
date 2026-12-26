@@ -30,5 +30,5 @@ export const DEFAULT_SETTINGS: Settings = {
     hideFromCapture: true, lock: "off", lockAfterMin: 0,
   },
   shortcuts: { toggleShelf: "Alt+Space", capture: "Alt+Shift+Space", pause: "Alt+Shift+KeyP", pasteLast: "", pasteNext: "Alt+Shift+KeyV", hide: "Alt+Shift+KeyX" },
-  state: { paused: false, onboardingDone: false, lastSeenAt: 0, tipsShown: 0, hidden: false },
+  state: { paused: false, onboardingDone: false, lastSeenAt: 0, tipsSeen: {}, onboardedAt: 0, hidden: false },
 };

@@ -130,7 +130,7 @@ export interface Settings {
     lockAfterMin: number;
   };
   shortcuts: { toggleShelf: string; capture: string; pause: string; pasteLast: string; pasteNext: string; hide: string };
-  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number; tipsShown: number; hidden: boolean };
+  state: { paused: boolean; onboardingDone: boolean; lastSeenAt: number; tipsSeen: Record<string, number>; onboardedAt: number; hidden: boolean };
 }
 
 export interface Meta {

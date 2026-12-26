@@ -34,7 +34,7 @@ export default function GeneralTab({ s, update }: TabProps) {
           onChange={(v) =>
             update((d) => {
               d.general.tips = v;
-              if (v) d.state.tipsShown = 0;
+              if (v) d.state.tipsSeen = {};
             })
           }
         />

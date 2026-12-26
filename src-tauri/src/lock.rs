@@ -217,6 +217,7 @@ pub fn hide_everything(app: &AppHandle) {
     let mut s = state.settings();
     ingest::emit_confirm(app, &s, confirm::simple(ConfirmKind::Cleared, "Everything is hidden", Some("Clipboard cleared".into())));
     s.state.hidden = true;
+    s.state.tips_seen.insert("hide".into(), u32::MAX);
     if let Err(e) = crate::settings::update(app, s) {
         log::error!("could not save that everything is hidden: {e}");
     }

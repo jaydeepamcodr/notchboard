@@ -218,7 +218,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       if (!kept) bus.emit("shelf:close");
       return r(null);
     case "tip_shown":
-      settings = { ...settings, state: { ...settings.state, tipsShown: a.count } };
+      settings = { ...settings, state: { ...settings.state, tipsSeen: { ...settings.state.tipsSeen, [a.id]: a.count } } };
       bus.emit("settings:changed", settings);
       return r(null);
     case "shelf_set_kept":
@@ -376,7 +376,7 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
       bus.emit("shelf:close");
       return r(null);
     case "finish_onboarding":
-      settings = { ...settings, state: { ...settings.state, onboardingDone: true } };
+      settings = { ...settings, state: { ...settings.state, onboardingDone: true, onboardedAt: Date.now() } };
       return r(null);
     default:
       return r(null);

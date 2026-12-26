@@ -36,6 +36,8 @@ const GAP = 8;
 const DIVIDER = 10;
 const LABEL = 22;
 const TIP_TIMES = 3;
+/** Tips about privacy wait until the basics are familiar. */
+const LATER_MS = 3 * 86_400_000;
 const QUICK_MAX_H = 92;
 const RING = 5;
 const DEAL_STEP = 0.035;
@@ -79,7 +81,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const controlsRef = useRef<HTMLDivElement>(null);
   const [keepOpen, setKeepOpen] = useState(false);
   const [editing, setEditing] = useState<Item | null>(null);
-  const [tipAt, setTipAt] = useState(-1);
+  const [tipId, setTipId] = useState<string | null>(null);
   const [lifted, setLifted] = useState<{ item: Item; x: number; y: number; over: string | null; caught?: boolean } | null>(null);
   const [spilled, setSpilled] = useState("");
   const [switched, setSwitched] = useState(false);
@@ -250,29 +252,48 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     scrollRef.current?.scrollTo({ left: 0 });
   }, [openCount, via, s.capture.enabled]);
 
+  const seen = s.state.tipsSeen;
+  const settledIn = Date.now() - s.state.onboardedAt > LATER_MS;
   const tips = [
-    { text: "Right-click a card for more", on: true },
-    { text: "⇧-click cards to combine them", on: true },
-    { text: s.capture.enabled ? "Just type: find a card, or save a note" : "Start typing to search", on: canSearch },
-    { text: "Press ⌘E to edit a copy, then paste it", on: s.history.editBeforePaste },
-    { text: "Drag a card into any app", on: true },
-    { text: "Paste several in a row: ⋯ → Keep open", on: s.notch.keepOpen },
-    { text: "Press Space to look at a card up close", on: true },
-    { text: "Drag files to the notch to keep them", on: s.notch.dropIn },
-    { text: "Drop a card on a pocket to pin or save it", on: s.notch.pockets },
-    { text: "Choose your own pockets in Settings → Notch", on: s.notch.pockets },
-    { text: "Rest on a pocket to paste straight from it", on: s.notch.pockets },
+    { id: "pocket", text: "Drag a card onto a pocket to keep it", on: s.notch.pockets },
+    { id: "menu", text: "Right-click a card for more", on: true },
+    { id: "type", text: s.capture.enabled ? "Just type: find a card, or save a note" : "Start typing to search", on: canSearch },
+    { id: "drop", text: "Drop files on the notch to keep them", on: s.notch.dropIn },
+    { id: "remind", text: "Write “call bank 5pm” as a task to get a reminder", on: s.capture.enabled && s.capture.reminders },
+    { id: "private", text: "Right-click a card → Make Private to hide it", on: settledIn },
+    { id: "hide", text: `Press ${shortcutLabel(s.shortcuts.hide)} to hide everything at once`, on: settledIn && s.shortcuts.hide !== "" },
+    { id: "combine", text: "⇧-click cards to combine them", on: true },
+    { id: "edit", text: "Press ⌘E to edit a copy, then paste it", on: s.history.editBeforePaste },
+    { id: "drag", text: "Drag a card into any app", on: true },
+    { id: "keep", text: "Paste several in a row: ⋯ → Keep open", on: s.notch.keepOpen },
+    { id: "preview", text: "Press Space to look at a card up close", on: true },
+    { id: "peek", text: "Rest on a pocket to paste straight from it", on: s.notch.pockets },
+    { id: "choose", text: "Choose your own pockets in Settings → Notch", on: s.notch.pockets },
   ];
   // One tip each time the shelf opens. It counts once it has been on screen for a moment.
   useEffect(() => {
-    const from = Math.floor(s.state.tipsShown / TIP_TIMES);
-    const at = s.general.tips ? tips.findIndex((t, i) => i >= from && t.on) : -1;
-    setTipAt(at);
-    if (at < 0) return;
-    const t = window.setTimeout(() => void api.tipShown(Math.max(s.state.tipsShown, at * TIP_TIMES) + 1), 3000);
-    return () => window.clearTimeout(t);
+    const next = s.general.tips ? tips.find((t) => t.on && (seen[t.id] ?? 0) < TIP_TIMES) : undefined;
+    setTipId(next?.id ?? null);
+  }, [openCount]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Closed, or done without being told: never show it again. */
+  const tipDone = useCallback(
+    (id: string) => {
+      setTipId((now) => (now === id ? null : now));
+      if ((seen[id] ?? 0) < TIP_TIMES) void api.tipShown(id, TIP_TIMES);
+    },
+    [seen],
+  );
+  const reminds = items.some((i) => i.remindAt);
+  useEffect(() => {
+    if (query) tipDone("type");
+    if (keepOpen) tipDone("keep");
+    if (preview) tipDone("preview");
+    if (editing) tipDone("edit");
+    if (picks.length > 1) tipDone("combine");
+    if (reminds) tipDone("remind");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openCount]);
+  }, [query !== "", keepOpen, preview !== null, editing !== null, picks.length > 1, reminds]);
 
   // Whatever had focus can disappear with its tab; keys must keep working.
   useEffect(() => {
@@ -402,6 +423,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         else if (a === "pin") await api.pinItem(item.id, !item.pinned);
         else if (a === "private") {
           await api.setPrivate(item.id, !item.sensitive);
+          tipDone("private");
           if (item.sensitive) say("No longer private.");
           else if ((await api.lockState()).password) say("Private now. Touch ID or your Mac password shows it.");
           else say("Hidden, but your Mac has no password, so anyone can show it.");
@@ -449,7 +471,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         return false;
       }
     },
-    [handleError, remove, say, togglePick, pro, s.history.editBeforePaste],
+    [handleError, remove, say, togglePick, tipDone, pro, s.history.editBeforePaste],
   );
 
   async function takeLatest(path: string, paste: boolean) {
@@ -789,6 +811,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
     const item = lifted?.item;
     const over = pocketAt(at.x, at.y);
     if (!item || !over) return setLifted(null);
+    tipDone("pocket");
     setLifted({ item, ...at, over, caught: true });
     window.setTimeout(() => setLifted(null), animated ? 380 : 0);
     const collection = over.startsWith("c:") ? collections.find((c) => c.id === over.slice(2)) : undefined;
@@ -803,6 +826,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   }
 
   function dropLand(at: DropAt) {
+    tipDone("drop");
     const over = pocketAt(at.x, at.y) ?? "keep";
     setDropping({ ...at, over, caught: true });
     window.setTimeout(() => setDropping(null), animated ? 380 : 0);
@@ -816,6 +840,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
 
   function openMenu(item: Item, e: ReactMouseEvent) {
     const r = root.current!.getBoundingClientRect();
+    tipDone("menu");
     setMenu({ item, x: e.clientX - r.left, y: e.clientY - r.top });
   }
 
@@ -864,8 +889,15 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
   const noteW = grid ? cardW : 150;
   const needAx = s.history.numberPaste && perms && !perms.accessibility;
 
-  const smart = pocket && !searchOpen && filter === pocket && !collectionId && tipAt >= 0 ? `Opened here for ${app}` : undefined;
-  const tip = !padView && !searchOpen && items.length > 1 && !smart ? tips[tipAt]?.text : undefined;
+  const smart = pocket && !searchOpen && filter === pocket && !collectionId && tipId ? `Opened here for ${app}` : undefined;
+  const tip = !padView && !searchOpen && items.length > 1 && !smart ? tips.find((t) => t.id === tipId)?.text : undefined;
+  const tipShows = tip !== undefined;
+  useEffect(() => {
+    if (!tipShows || !tipId) return;
+    const t = window.setTimeout(() => void api.tipShown(tipId, (seen[tipId] ?? 0) + 1), 3000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCount, tipId, tipShows]);
 
   let empty: React.ReactNode = null;
   if (!s.history.enabled && !notesView) {
@@ -1157,7 +1189,10 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                             onSource={source ? undefined : () => goTo(filter, collectionId, item.sourceName ?? null)}
                             onError={handleError}
                             onLift={s.notch.pockets && !item.sensitive ? (e) => setLifted({ item, x: e.clientX, y: e.clientY, over: null }) : undefined}
-                            onLand={() => window.setTimeout(() => setLifted((l) => (l?.caught ? l : null)), 250)}
+                            onLand={() => {
+                              tipDone("drag");
+                              window.setTimeout(() => setLifted((l) => (l?.caught ? l : null)), 250);
+                            }}
                             fromPocket={(s.notch.pockets && switched) || rise}
                           />
                         );
@@ -1285,10 +1320,7 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
                       aria-label="Don't show this tip again"
                       title="Don't show this tip again"
                       className="rounded-md p-1.5 hover:bg-ink/10 hover:text-ink"
-                      onClick={() => {
-                        void api.tipShown((tipAt + 1) * TIP_TIMES);
-                        setTipAt(-1);
-                      }}
+                      onClick={() => tipId && tipDone(tipId)}
                     >
                       <Close className="size-2" />
                     </button>
@@ -1300,7 +1332,10 @@ export default function Shelf({ settings: s, pro, strip, via, pocket, app, openC
         </div>
       </div>
 
-      {s.notch.pockets && places.length > 1 && <Pockets pockets={pockets} targets={lifted ? targetsFor(lifted.item) : dropping ? dropTargets(dropping.files) : null} over={(lifted ?? dropping)?.over ?? null} caught={(lifted?.caught && lifted.over) || (dropping?.caught && dropping.over) || null} animated={animated} accent={s.notch.accentColor} noteFrom={noteFrom} onUse={activate} onLeave={() => root.current?.focus()} />}
+      {s.notch.pockets && places.length > 1 && <Pockets pockets={pockets} targets={lifted ? targetsFor(lifted.item) : dropping ? dropTargets(dropping.files) : null} over={(lifted ?? dropping)?.over ?? null} caught={(lifted?.caught && lifted.over) || (dropping?.caught && dropping.over) || null} animated={animated} accent={s.notch.accentColor} noteFrom={noteFrom} onUse={(item, e) => {
+        tipDone("peek");
+        activate(item, e);
+      }} onLeave={() => root.current?.focus()} />}
       {lifted?.caught && (
         <motion.div
           className="pointer-events-none absolute z-50 h-[58px] w-[110px] rounded-[9px] bg-(--popover) bg-cover px-2 py-1.5 text-[11px] leading-[15px] font-semibold wrap-anywhere text-ink shadow-[0_8px_24px_rgba(0,0,0,0.45)]"

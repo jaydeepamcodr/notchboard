@@ -34,10 +34,9 @@ export const setSettings = (settings: Settings) => open<Settings>("set_settings"
 export const setPaused = (paused: boolean, minutes?: number) => call<Settings>("set_paused", { paused, minutes });
 export const getGeometry = () => call<Geometry | null>("get_geometry");
 export const appInfo = () => call<AppInfo>("app_info");
-export const tipShown = (count: number) => call<void>("tip_shown", { count });
+export const tipShown = (id: string, count: number) => call<void>("tip_shown", { id, count });
 export const markSeen = () => call<void>("mark_seen");
-export const finishOnboarding = (choices: { confirm: boolean; history: boolean; capture: boolean; sensitive: boolean; hover: boolean }) =>
-  open<void>("finish_onboarding", { choices });
+export const finishOnboarding = () => call<void>("finish_onboarding");
 
 export const getItems = (query: ListQuery) => call<Item[]>("get_items", { query });
 export const getItemFull = (id: string) => open<FullView | null>("get_item_full", { id });

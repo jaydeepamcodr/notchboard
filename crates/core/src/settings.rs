@@ -350,8 +350,10 @@ pub struct AppStateFlags {
     pub paused: bool,
     pub onboarding_done: bool,
     pub last_seen_at: u64,
-    /// How many times a tip was shown; each one shows a few times.
-    pub tips_shown: u32,
+    /// How many times each tip was shown. One that was used or closed counts as shown enough.
+    pub tips_seen: std::collections::BTreeMap<String, u32>,
+    /// When the welcome tour was finished (ms); some tips wait a few days.
+    pub onboarded_at: u64,
     /// Everything was hidden with the shortcut and waits for Touch ID.
     pub hidden: bool,
 }

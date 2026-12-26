@@ -270,7 +270,7 @@ Single-instance plugin: launching the app again opens Settings (needed when the 
 - `windows/settings/` — `SettingsApp.tsx` (sidebar, polls permissions every 5 s), `controls.tsx` (Section, Row, SwitchRow,
   Toggle, Select, Slider, Button, TextInput, ShortcutRecorder, ProTag), rarely used rows sit in a closed `Advanced` block at the end of a tab; tabs: `GeneralTab`, `NotchTab` (incl. confirmation and `PocketPicker`),
   `ClipboardTab` (incl. collections manager, clear, backup), `CaptureTab`, `PrivacyTab` (lock, `PrivacyReport`), `ShortcutsTab`, `ProTab`, `AboutTab`.
-- `windows/onboarding/OnboardingApp.tsx` — 6 steps, shown again from Settings → About: Welcome animation → Try it (`copy_text`) → Pockets (`PocketsStep.tsx`, the real `Pockets` with samples) → More than copy and paste (drops, reminder demo, replies) → Permissions → Choose features.
+- `windows/onboarding/OnboardingApp.tsx` — 3 steps, shown again from Settings → About: Copy (`copy_text`) → Open → Paste (with the Accessibility permission). Each step is done by doing it, then the next one comes by itself. Everything else is taught by the tips in `Shelf.tsx`: one at a time, gone after 3 times, when closed, or when the thing was done; the two about privacy wait 3 days.
 
 ---
 
@@ -280,7 +280,7 @@ Commands (all registered in `lib.rs`, wrappers in `src/lib/api.ts`). Errors are 
 `no_accessibility`, `locked`, `pin_limit`, `reply_limit`, `pro_required`.
 
 ```
-settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, tip_shown(count), finish_onboarding(choices)
+settings:     get_settings, set_settings, set_paused(paused, minutes?), get_geometry, app_info, mark_seen, tip_shown(id, count), finish_onboarding
 items:        latest_files, keep_latest(path) → Item, get_items(query{filter,query,collectionId,source,limit,offset}), get_counts, get_item_full (first 5000 characters, to show), get_item_text (everything; use it when text is edited or joined), file_thumb(id, large) → {src, icon}|null, copy_item(id, plain?), paste_item(id, plain?),
               paste_text(text), paste_index(index), delete_item, restore_item(id; within 20 s), pin_item(id, pinned), reorder_pins(ids), set_collection(id, collectionId),
               toggle_task, clear_history(keepPinned), undo_clear (within 60 s), capture(text), save_note(note{id?,task,text,tags,pinned,restore?,done?,remindAt?}), copy_text(text), copy_file_path(id)
@@ -320,7 +320,7 @@ Stored in `settings.json`, camelCase. Rust `crates/core/src/settings.rs` is the 
 | capture | enabled (true), inShelf (true; the blank note, or the note field with pockets off), hotkeyEnabled (true), prefixes (true), export ("none" \| "notes" \| "reminders" \| "markdown", Pro), markdownPath ("~/Documents/Notchboard.md"), remindersList, copyAfterCapture (false), reminders (true; Free max 3 at a time), reminderSound (true) |
 | privacy | detectSensitive (true), ignorePasswordManagers (true), sensitiveMode ("dont_store" \| "masked" \| "expiry"), maskedExpirySec (120, 10–3600), autoClear (true), autoClearSec (30; one of 10/30/60/120), ignoreApps (1Password, Bitwarden, Keychain Access, Passwords), patterns {otp, card, pan, aadhaar, apiKeys, jwt, privateKey: true; entropy: false}, hideFromCapture (true), lock ("off" \| "private" \| "all"), lockAfterMin (0; one of 0/1/5/15/60) |
 | shortcuts | toggleShelf "Alt+Space", capture "Alt+Shift+Space", pause "Alt+Shift+KeyP", pasteLast "" (off), pasteNext "Alt+Shift+V" (only while a paste queue is active), hide "Alt+Shift+X" |
-| state | paused, onboardingDone, lastSeenAt (badge), tipsShown (each tip counts 3 times), hidden (everything was hidden, until unlocked) |
+| state | paused, onboardingDone, lastSeenAt (badge), tipsSeen (per tip, 3 = done), onboardedAt, hidden (everything was hidden, until unlocked) |
 
 Without Pro, `clamp()` silently resets Pro-only values; the UI shows them disabled with a PRO tag that opens the Pro tab.
 On activation, collections are switched on and history goes to 500 items.

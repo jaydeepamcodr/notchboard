@@ -17,7 +17,7 @@ in the browser preview, but the app has **not yet run on a real Mac**. Expect a 
 | Clipboard | Monitor, history in SQLite, dedupe, size/retention cleanup, images + thumbnails, files, rich text, clean URLs, link titles, paste into the previous app (Accessibility) |
 | Privacy | Password-manager copies never read, 8 sensitive patterns, three handling modes, auto-clear, ignored apps, hide from screenshots, AES-256 history encryption with Keychain key |
 | Capture | Prefixes (`t`, `n`, `l`, `#tag`, `!`), export to Notes, Reminders or Markdown (Pro) |
-| App | Tray menu, 4 global shortcuts, 8-tab Settings window, 4-step onboarding, LemonSqueezy licences, launch at login, backup export/import |
+| App | Tray menu, 4 global shortcuts, 8-tab Settings window, 3-step onboarding, LemonSqueezy licences, launch at login, backup export/import |
 
 ## Run on a Mac
 1. Install Xcode Command Line Tools: `xcode-select --install`

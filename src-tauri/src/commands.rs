@@ -103,21 +103,11 @@ pub fn mark_seen(state: State<'_, AppState>) -> Res<()> {
     crate::settings::save(&state.settings_path, &s).map_err(err)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OnboardingChoices {
-    confirm: bool,
-    history: bool,
-    capture: bool,
-    sensitive: bool,
-    hover: bool,
-}
-
 #[tauri::command]
-pub fn tip_shown(app: AppHandle, state: State<'_, AppState>, count: u32) -> Res<()> {
+pub fn tip_shown(app: AppHandle, state: State<'_, AppState>, id: String, count: u32) -> Res<()> {
     let s = {
         let mut s = state.settings.write().unwrap();
-        s.state.tips_shown = count;
+        s.state.tips_seen.insert(id, count);
         crate::settings::save(&state.settings_path, &s).map_err(err)?;
         s.clone()
     };
@@ -125,15 +115,12 @@ pub fn tip_shown(app: AppHandle, state: State<'_, AppState>, count: u32) -> Res<
 }
 
 #[tauri::command]
-pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>, choices: OnboardingChoices) -> Res<()> {
+pub fn finish_onboarding(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
     let mut s = state.settings();
-    s.confirm.enabled = choices.confirm;
-    s.history.enabled = choices.history;
-    s.capture.enabled = choices.capture;
-    s.privacy.detect_sensitive = choices.sensitive;
-    s.notch.open_on_hover = choices.hover;
-    s.state.onboarding_done = true;
-    lock::check_change(&state, &s)?;
+    if !s.state.onboarding_done {
+        s.state.onboarding_done = true;
+        s.state.onboarded_at = now_ms() as u64;
+    }
     crate::settings::update(&app, s)?;
     if let Some(w) = app.get_webview_window("onboarding") {
         let _ = w.close();
@@ -743,7 +730,7 @@ pub fn reminder_action(app: AppHandle, state: State<'_, AppState>, id: String, a
         }
         _ => state.store().set_reminder(&id, None).map_err(err)?,
     }
-    shelf::hand_back_focus(&state);
+    shelf::hand_back_focus(&app);
     let _ = app.emit("items:changed", ());
     reminders::check(&app);
     Ok(())
